@@ -1,4 +1,16 @@
-![kopling: changed files as paper cards, joined by their dependencies](docs/kopling-banner.svg)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/kopling-logo-dark.svg">
+    <img src="docs/kopling-logo-light.svg" alt="kopling" width="300">
+  </picture>
+</p>
+
+<h3 align="center">Understand code changes</h3>
+<p align="center">Why a change was made, how the files connect, and what the code does.</p>
+
+<p align="center">
+  <a href="https://kopling.dev">Website</a> · <a href="#install"><b>Install</b></a> · <a href="#use">Use</a>
+</p>
 
 ## Install
 
