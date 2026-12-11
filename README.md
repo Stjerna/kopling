@@ -9,7 +9,8 @@
 <p align="center">Why a change was made, how the files connect, and what the code does.</p>
 
 <p align="center">
-  <a href="https://kopling.dev">Website</a> · <a href="#install"><b>Install</b></a> · <a href="#use">Use</a>
+  <a href="https://kopling.dev">Website</a> · <a href="#install"><b>Install</b></a> · <a href="#use">Use</a> ·
+  <a href="https://buymeacoffee.com/stjerna">Buy me a coffee</a>
 </p>
 
 ## Install
