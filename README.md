@@ -33,6 +33,27 @@ update now.
 The desktop app is for Linux x86_64 and Apple Silicon Macs. On Linux it
 needs X11 or Wayland, and a graphics driver with Vulkan.
 
+## Requirements
+
+Needed:
+
+- git
+- Linux x86_64 or an Apple Silicon Mac. On Linux the app needs X11 or
+  Wayland, and a graphics driver with Vulkan.
+
+Optional, each adds a feature:
+
+- **GitHub CLI (`gh`)**, logged in: your pull requests, review
+  comments and approvals.
+- **A coding agent**: Claude Code, Codex, opencode or pi. It writes
+  the summary and tells kopling when work is ready.
+- **A terminal kopling can type into**: Rex, Herdr, tmux, WezTerm or
+  kitty. Your comments go straight to the agent running there. Only
+  Rex and Herdr show whether the agent is busy.
+- **Language servers**, like rust-analyzer, pyright,
+  typescript-language-server, gopls or clangd: more exact links
+  between files, and errors on the changed lines.
+
 ## Use
 
 Run it inside a git repo:
