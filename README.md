@@ -30,9 +30,6 @@ too. The app shows kopling's notifications, and macOS asks once whether
 it may. Both update themselves once a day. Run `kopling update` to
 update now.
 
-The desktop app is for Linux x86_64 and Apple Silicon Macs. On Linux it
-needs X11 or Wayland, and a graphics driver with Vulkan.
-
 ## Requirements
 
 Needed:
