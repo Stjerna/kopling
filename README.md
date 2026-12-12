@@ -7,6 +7,7 @@
 
 <h3 align="center">Understand code changes</h3>
 <p align="center">Why a change was made, how the files connect, and what the code does.</p>
+<p align="center"><b>Open beta:</b> expect bugs and changes. <a href="https://github.com/Stjerna/kopling/issues">Report a bug</a>.</p>
 
 <p align="center">
   <a href="https://kopling.dev">Website</a> · <a href="#install"><b>Install</b></a> · <a href="#use">Use</a> ·
