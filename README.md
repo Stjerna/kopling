@@ -50,6 +50,9 @@ Optional, each adds a feature:
 - **Language servers**, like rust-analyzer, pyright,
   typescript-language-server, gopls or clangd: more exact links
   between files, and errors on the changed lines.
+- **An OpenAPI file** (OpenAPI 3 or Swagger 2, YAML or JSON) in the
+  repo that serves the API: with several repos on one canvas, an API
+  call links to the code that handles it.
 
 ## Use
 
