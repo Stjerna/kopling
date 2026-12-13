@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://kopling.dev">Website</a> · <a href="#install"><b>Install</b></a> · <a href="#use">Use</a> ·
-  <a href="https://buymeacoffee.com/stjerna">Buy me a coffee</a>
+  <a href="#source">Source</a> · <a href="https://buymeacoffee.com/stjerna">Buy me a coffee</a>
 </p>
 
 ## Install
@@ -99,3 +99,25 @@ own. `kopling app ~/code/web` starts it on a repo.
 Everything runs on your machine. The canvas is a local server at
 `http://localhost:4747`. It only answers its own page, and only your user
 on the computer.
+
+## Source
+
+Each release's source is in this repo, from v0.50.0 on. It is source
+available under the [Functional Source License](LICENSE.md)
+(FSL-1.1-ALv2). You may read, use and change it, but not use it to make
+a product that competes with kopling. Two years after a release, its
+code becomes Apache-2.0.
+
+To build `kopling`, with Rust 1.88 or newer:
+
+```sh
+cargo build --release -p kopling
+```
+
+To build the desktop app, see
+[crates/desktop/README.md](crates/desktop/README.md).
+
+The libraries kopling is built with, and their licenses, are in
+[THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
+
+Issues are welcome. Pull requests are not taken.
