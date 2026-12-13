@@ -1,0 +1,34 @@
+{
+  "blocks": [
+    {
+      "block_id": "block:01a1fd52-3ac5-700f-9c77-5729ef80fca5",
+      "label": "shell",
+      "creator_name": "com.superlogical.terminal",
+      "flavor": "com.superlogical.terminal.shell",
+      "host_id": "5b75a1f5-1e28-4ea5-a8d5-7bb4e5c4f6e5",
+      "placement": "placed",
+      "window_id": "window:01a1fd52-3ae0-7bac-ac94-0075b31e3d60",
+      "owner": "client:01a22175-a932-76e1-a8e5-4c73cbae7c33"
+    },
+    {
+      "block_id": "block:01a2261e-48c1-7121-b03a-00c231824b60",
+      "label": "shell",
+      "creator_name": "com.superlogical.terminal",
+      "flavor": "com.superlogical.terminal.shell",
+      "host_id": "5b75a1f5-1e28-4ea5-a8d5-7bb4e5c4f6e5",
+      "placement": "placed",
+      "window_id": "window:01a2261e-48e1-74ba-8196-2943c50d9241",
+      "owner": "client:01a22175-a932-76e1-a8e5-4c73cbae7c33"
+    },
+    {
+      "block_id": "block:01a22622-6548-755b-b986-7a9fc6f86249",
+      "label": "shell",
+      "creator_name": "com.superlogical.terminal",
+      "flavor": "com.superlogical.terminal.shell",
+      "host_id": "5b75a1f5-1e28-4ea5-a8d5-7bb4e5c4f6e5",
+      "placement": "placed",
+      "window_id": "window:01a22622-6558-7858-a535-26fb75d64354",
+      "owner": "client:01a22175-a932-76e1-a8e5-4c73cbae7c33"
+    }
+  ]
+}

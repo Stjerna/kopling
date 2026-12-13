@@ -1,0 +1,46 @@
+[workspace]
+members = ["crates/*"]
+# The desktop app: its own workspace, so GPUI stays out of the
+# kopling build, its tests and the release. See crates/desktop/README.md.
+exclude = ["crates/desktop"]
+resolver = "3"
+
+[workspace.package]
+version = "0.50.0"
+edition = "2024"
+license = "FSL-1.1-ALv2"
+publish = false
+
+[workspace.lints.clippy]
+# A bare unwrap in app code says nothing when it fails: use expect with
+# the reason it can't, or handle the error. Tests may unwrap
+# (clippy.toml).
+unwrap_used = "warn"
+
+[workspace.dependencies]
+kopling-agents = { path = "crates/agents" }
+kopling-canvas = { path = "crates/canvas" }
+kopling-comments = { path = "crates/comments" }
+kopling-dirs = { path = "crates/dirs" }
+kopling-fetch = { path = "crates/fetch" }
+kopling-git = { path = "crates/git" }
+kopling-github = { path = "crates/github" }
+kopling-graph = { path = "crates/graph" }
+kopling-layout = { path = "crates/layout" }
+kopling-log = { path = "crates/log" }
+kopling-lsp = { path = "crates/lsp" }
+kopling-server = { path = "crates/server", default-features = false }
+kopling-summary = { path = "crates/summary" }
+kopling-syntax = { path = "crates/syntax" }
+kopling-test-support = { path = "crates/test-support" }
+anyhow = "1.0.104"
+git2 = { version = "0.21.0", default-features = false, features = ["vendored-libgit2"] }
+regex = "1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tempfile = "3.27.0"
+yaml-rust2 = "0.13"
+
+[profile.release]
+strip = true
+lto = "thin"

@@ -1,0 +1,24 @@
+[package]
+name = "kopling-summary"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kopling-comments.workspace = true
+kopling-dirs.workspace = true
+kopling-git.workspace = true
+anyhow.workspace = true
+git2.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11.1"
+
+[dev-dependencies]
+kopling-test-support.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

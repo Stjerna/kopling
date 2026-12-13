@@ -1,0 +1,277 @@
+//! What the panel loads and shows around the diff: the whole file,
+//! blame, notes, comments, and the sections above it.
+
+use super::*;
+
+impl DiffPanel {
+    /// What links the open file to others, in `graph`.
+    pub(super) fn links_of(&self, graph: Option<Arc<Graph>>) -> Links {
+        let (Some(file), Some(g)) = (&self.file, graph) else {
+            return Links::default();
+        };
+        let path = file.path();
+        let outgoing: Vec<Edge> = g.edges.iter().filter(|e| e.from == path).cloned().collect();
+        let incoming: Vec<Edge> = g.edges.iter().filter(|e| e.to == path).cloned().collect();
+        Links {
+            heads: links::head_callers(&g.files, &g.edges, path),
+            defs: Rc::new(links::definitions(file, &outgoing)),
+            // A deleted file's lines are on the old side, which the
+            // graph's names aren't.
+            defined: Rc::new(if file.new_path.is_some() {
+                uses::defined_names(file)
+            } else {
+                HashMap::new()
+            }),
+            outgoing,
+            incoming,
+            graph: Some(g),
+        }
+    }
+
+    /// Works out the rows above the diff again.
+    pub(super) fn lay_out_sections(&mut self) {
+        if let Some(o) = &self.outside {
+            self.sections = Rc::new(o.sections(self.columns));
+            return;
+        }
+        let Some(file) = &self.file else {
+            return;
+        };
+        self.sections = Rc::new(sections::sections(&sections::Input {
+            file,
+            outgoing: self.links.outgoing.iter().collect(),
+            incoming: self.links.incoming.iter().collect(),
+            heads: &self.links.heads,
+            open: &self.open,
+            columns: self.columns,
+            flags: &self.flags,
+            unchanged: self.unchanged_links,
+        }));
+    }
+
+    /// Whether the file can show whole: a changed text file that still
+    /// exists. A file outside the diff shows its excerpts only.
+    pub(super) fn has_whole(&self) -> bool {
+        self.outside.is_none() && self.file.as_ref().is_some_and(|f| f.has_whole())
+    }
+
+    /// Whether the whole file shows, or will once it has loaded.
+    pub(super) fn shows_whole(&self) -> bool {
+        (self.whole || self.peek) && self.has_whole()
+    }
+
+    /// Works out the rows again. With `keep`, what shows now stays until
+    /// the whole file has loaded, so an edit doesn't flash. `anchor` is
+    /// the line to bring back to the top.
+    pub(super) fn refresh(&mut self, keep: bool, anchor: Option<Anchor>, cx: &mut Context<Self>) {
+        let Some(file) = self.file.clone() else {
+            return;
+        };
+        self.loading = None;
+        if self.blame_on {
+            self.load_blame(cx);
+        }
+        if self.outside.is_some() {
+            self.load_excerpts(keep, cx);
+        } else if self.shows_whole() {
+            if !keep {
+                self.body = Body::note("Loading…");
+            }
+            self.load_whole(file, anchor, cx);
+        } else {
+            self.body = match file.note() {
+                Some(note) => Body::note(note),
+                None => {
+                    let rows = data::rows(&file);
+                    let rows = if self.findings {
+                        rows
+                    } else {
+                        data::without_findings(rows)
+                    };
+                    let rows = self.with_notes(rows);
+                    self.with_comments(Body::of(rows), cx)
+                }
+            };
+            self.go_to(anchor);
+            self.show_pending(cx);
+        }
+        cx.notify();
+    }
+
+    /// Asks the server for the whole file, and shows it when it comes.
+    pub(super) fn load_whole(
+        &mut self,
+        file: Arc<FileNode>,
+        anchor: Option<Anchor>,
+        cx: &mut Context<Self>,
+    ) {
+        let (server, repo, range) = (self.server.clone(), self.repo.clone(), self.range.clone());
+        let step = self.model.read(cx).step_id();
+        let own = self.own(file.path()).to_string();
+        let findings = self.findings;
+        let work = cx.background_spawn(async move {
+            let lines = api::graph::whole_file(&server, &repo, &range, step.as_deref(), &own)?;
+            let rows = data::whole_rows(&lines, &file);
+            anyhow::Ok(if findings {
+                rows
+            } else {
+                data::without_findings(rows)
+            })
+        });
+        self.loading = Some(cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.loading = None;
+                this.body = match result {
+                    Ok(rows) if rows.is_empty() => Body::note("The file is empty."),
+                    Ok(rows) => {
+                        let rows = this.with_notes(rows);
+                        this.with_comments(Body::of(rows), cx)
+                    }
+                    Err(e) => Body::note(format!("Couldn't load the file: {e:#}")),
+                };
+                this.go_to(anchor);
+                this.show_pending(cx);
+                cx.notify();
+            });
+        }));
+    }
+
+    /// `rows` with the notes that show under their lines, and what
+    /// their rows draw.
+    pub(super) fn with_notes(&mut self, rows: Vec<Row>) -> Vec<Row> {
+        let shown: Vec<draw::ShownNote> = if self.notes_on {
+            self.notes
+                .iter()
+                .map(|n| draw::ShownNote {
+                    parts: data::note_parts(
+                        &n.text,
+                        data::NOTE_CHARS,
+                        self.folded.contains(&n.label),
+                    ),
+                    note: n.clone(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let at: Vec<(u32, bool, usize)> = shown
+            .iter()
+            .map(|s| (s.note.line, s.note.old, s.parts.len()))
+            .collect();
+        self.shown_notes = Rc::new(shown);
+        data::with_notes(rows, &at)
+    }
+
+    /// Whether the open file has notes, for the Notes button.
+    pub(crate) fn has_notes(&self) -> bool {
+        !self.notes.is_empty()
+    }
+
+    /// Shows or hides the steps' notes.
+    pub fn toggle_notes(&mut self, cx: &mut Context<Self>) {
+        self.notes_on = !self.notes_on;
+        let anchor = self.anchor();
+        self.refresh(true, anchor, cx);
+    }
+
+    /// Folds the note `label` to one row, or opens it again.
+    pub fn toggle_fold(&mut self, label: &str, cx: &mut Context<Self>) {
+        if !self.folded.remove(label) {
+            self.folded.insert(label.to_string());
+        }
+        let anchor = self.anchor();
+        self.refresh(true, anchor, cx);
+    }
+
+    /// Shows or hides who last changed each line.
+    pub fn toggle_blame(&mut self, cx: &mut Context<Self>) {
+        self.blame_on = !self.blame_on;
+        if self.blame_on {
+            self.load_blame(cx);
+        }
+        cx.notify();
+    }
+
+    /// Asks the server who last changed each line of the open file. What
+    /// shows now stays until it comes.
+    pub(super) fn load_blame(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.file.clone().filter(|_| self.has_whole()) else {
+            return;
+        };
+        let (server, repo, range) = (self.server.clone(), self.repo.clone(), self.range.clone());
+        let step = self.model.read(cx).step_id();
+        let own = self.own(file.path()).to_string();
+        let path = file.path().to_string();
+        if self.blame.as_ref().is_some_and(|(p, _)| *p != path) {
+            self.blame = None;
+        }
+        let work = cx.background_spawn(async move {
+            api::blame::blame(&server, &repo, &range, step.as_deref(), &own)
+        });
+        self.blame_loading = Some(cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.blame_loading = None;
+                match result {
+                    Ok(blame) if this.path() == Some(path.as_str()) => {
+                        this.blame = Some((path, Arc::new(blame)));
+                    }
+                    Ok(_) => {}
+                    Err(e) => kopling_log::warn!("couldn't load the blame of {path}: {e:#}"),
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// The blame column, when it shows and has loaded: and which rows
+    /// start a run of lines from one commit, so they name it.
+    pub(super) fn blame_shown(&self) -> Option<Rc<draw::BlameShown>> {
+        if !self.blame_on || !self.has_whole() {
+            return None;
+        }
+        let (path, blame) = self.blame.as_ref()?;
+        if self.path() != Some(path.as_str()) {
+            return None;
+        }
+        let above = self.above();
+        let mut firsts = HashSet::new();
+        let mut last = None;
+        for (i, row) in self.body.rows.iter().enumerate() {
+            let line = match row {
+                Row::Code(c) if c.kind != data::LineKind::Removed => c.new_no,
+                _ => None,
+            };
+            let run = line.and_then(|l| blame.at(l)).map(|(run, _)| run);
+            if run.is_some() && run != last {
+                firsts.insert(above + i);
+            }
+            last = run;
+        }
+        Some(Rc::new(draw::BlameShown {
+            blame: blame.clone(),
+            firsts,
+            now: crate::comments::time::now(),
+        }))
+    }
+
+    /// `body` with the line comments in.
+    pub(super) fn with_comments(&self, mut body: Body, cx: &App) -> Body {
+        let (rows, shown) = self.weave(&body.base, cx);
+        body.set_rows(rows, shown);
+        body
+    }
+
+    /// Switches between the diff and the whole file, keeping the line at
+    /// the top where it is.
+    pub fn toggle_whole(&mut self, cx: &mut Context<Self>) {
+        if !self.has_whole() {
+            return;
+        }
+        let anchor = self.anchor();
+        self.whole = !self.shows_whole();
+        self.peek = false;
+        self.refresh(false, anchor, cx);
+    }
+}

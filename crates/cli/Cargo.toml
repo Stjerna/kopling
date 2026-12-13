@@ -1,0 +1,43 @@
+[package]
+name = "kopling"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+kopling-agents.workspace = true
+kopling-comments.workspace = true
+kopling-dirs.workspace = true
+kopling-fetch.workspace = true
+kopling-git.workspace = true
+kopling-graph.workspace = true
+kopling-log.workspace = true
+kopling-lsp.workspace = true
+kopling-summary.workspace = true
+kopling-server.workspace = true
+clap = { version = "4.6.7", features = ["derive"] }
+git2.workspace = true
+inquire = "0.9.4"
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros"] }
+ureq = { version = "3.4.2", default-features = false, features = ["rustls"] }
+
+[features]
+default = ["github"]
+# GitHub pull requests, reviews and the home screen's lists. See
+# crates/server/Cargo.toml.
+github = ["kopling-server/github"]
+
+[dev-dependencies]
+flate2 = "1.1.10"
+kopling-canvas.workspace = true
+kopling-comments.workspace = true
+kopling-test-support.workspace = true
+tar = "0.4.46"
+tempfile.workspace = true
+
+[lints]
+workspace = true

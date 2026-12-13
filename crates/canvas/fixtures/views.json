@@ -1,0 +1,1279 @@
+[
+  {
+    "name": "hides generated files and their links",
+    "workspace": {
+      "repos": [
+        {
+          "repo": "/r",
+          "root": "/r",
+          "key": ""
+        }
+      ],
+      "files": [
+        {
+          "status": "modified",
+          "old_path": "a.ts",
+          "new_path": "a.ts",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": []
+        },
+        {
+          "status": "modified",
+          "old_path": "package-lock.json",
+          "new_path": "package-lock.json",
+          "additions": 3,
+          "deletions": 1,
+          "generated": true,
+          "tests": null,
+          "symbols": []
+        },
+        {
+          "status": "added",
+          "old_path": null,
+          "new_path": "b.ts",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": []
+        }
+      ],
+      "edges": [
+        {
+          "from": "a.ts",
+          "to": "package-lock.json",
+          "uses": [
+            {
+              "name": "lock",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                1
+              ],
+              "called": true,
+              "defined_at": 1
+            }
+          ]
+        },
+        {
+          "from": "b.ts",
+          "to": "a.ts",
+          "uses": [
+            {
+              "name": "helper",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                1
+              ],
+              "called": true,
+              "defined_at": 1
+            }
+          ]
+        }
+      ],
+      "endpoints": []
+    },
+    "options": {
+      "showGenerated": false,
+      "showOutside": false,
+      "grouping": "folder"
+    },
+    "view": {
+      "repos": [
+        {
+          "repo": "/r",
+          "root": "/r",
+          "key": ""
+        }
+      ],
+      "files": [
+        {
+          "status": "modified",
+          "old_path": "a.ts",
+          "new_path": "a.ts",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": [],
+          "calls": []
+        },
+        {
+          "status": "added",
+          "old_path": null,
+          "new_path": "b.ts",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": [],
+          "calls": []
+        }
+      ],
+      "ghosts": [],
+      "servers": [],
+      "edges": [
+        {
+          "from": "b.ts",
+          "to": "a.ts",
+          "uses": [
+            {
+              "name": "helper",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                1
+              ],
+              "called": true,
+              "defined_at": 1
+            }
+          ]
+        }
+      ],
+      "grouping": "folder",
+      "homes": [
+        [
+          "a.ts",
+          ""
+        ],
+        [
+          "b.ts",
+          ""
+        ]
+      ],
+      "batches": []
+    }
+  },
+  {
+    "name": "shows generated files when asked",
+    "workspace": {
+      "repos": [
+        {
+          "repo": "/r",
+          "root": "/r",
+          "key": ""
+        }
+      ],
+      "files": [
+        {
+          "status": "modified",
+          "old_path": "a.ts",
+          "new_path": "a.ts",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": []
+        },
+        {
+          "status": "modified",
+          "old_path": "package-lock.json",
+          "new_path": "package-lock.json",
+          "additions": 3,
+          "deletions": 1,
+          "generated": true,
+          "tests": null,
+          "symbols": []
+        }
+      ],
+      "edges": [
+        {
+          "from": "a.ts",
+          "to": "package-lock.json",
+          "uses": [
+            {
+              "name": "lock",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                1
+              ],
+              "called": true,
+              "defined_at": 1
+            }
+          ]
+        }
+      ],
+      "endpoints": []
+    },
+    "options": {
+      "showGenerated": true,
+      "showOutside": false,
+      "grouping": "folder"
+    },
+    "view": {
+      "repos": [
+        {
+          "repo": "/r",
+          "root": "/r",
+          "key": ""
+        }
+      ],
+      "files": [
+        {
+          "status": "modified",
+          "old_path": "a.ts",
+          "new_path": "a.ts",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": [],
+          "calls": []
+        },
+        {
+          "status": "modified",
+          "old_path": "package-lock.json",
+          "new_path": "package-lock.json",
+          "additions": 3,
+          "deletions": 1,
+          "generated": true,
+          "tests": null,
+          "symbols": [],
+          "calls": []
+        }
+      ],
+      "ghosts": [],
+      "servers": [],
+      "edges": [
+        {
+          "from": "a.ts",
+          "to": "package-lock.json",
+          "uses": [
+            {
+              "name": "lock",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                1
+              ],
+              "called": true,
+              "defined_at": 1
+            }
+          ]
+        }
+      ],
+      "grouping": "folder",
+      "homes": [
+        [
+          "a.ts",
+          ""
+        ],
+        [
+          "package-lock.json",
+          ""
+        ]
+      ],
+      "batches": []
+    }
+  },
+  {
+    "name": "adds outside files and their links",
+    "workspace": {
+      "repos": [
+        {
+          "repo": "/r",
+          "root": "/r",
+          "key": ""
+        }
+      ],
+      "files": [
+        {
+          "status": "modified",
+          "old_path": "src/a.ts",
+          "new_path": "src/a.ts",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": [
+            {
+              "name": "one",
+              "change": "modified",
+              "start_line": 1,
+              "end_line": 10,
+              "used_elsewhere": [
+                {
+                  "path": "lib/x.ts",
+                  "lines": [
+                    1,
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "two",
+              "change": "added",
+              "start_line": 12,
+              "end_line": 20,
+              "used_elsewhere": [
+                {
+                  "path": "lib/x.ts",
+                  "lines": [
+                    7
+                  ]
+                },
+                {
+                  "path": "app/b.ts",
+                  "lines": [
+                    2
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "status": "modified",
+          "old_path": "src/c.ts",
+          "new_path": "src/c.ts",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": [
+            {
+              "name": "three",
+              "change": "modified",
+              "start_line": 1,
+              "end_line": 10,
+              "used_elsewhere": [
+                {
+                  "path": "lib/x.ts",
+                  "lines": [
+                    9
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "status": "modified",
+          "old_path": "tests/a.test.ts",
+          "new_path": "tests/a.test.ts",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": "src/a.ts",
+          "symbols": []
+        }
+      ],
+      "edges": [
+        {
+          "from": "tests/a.test.ts",
+          "to": "src/a.ts",
+          "uses": [
+            {
+              "name": "one",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                3,
+                5
+              ],
+              "called": true,
+              "defined_at": 1
+            }
+          ]
+        }
+      ],
+      "endpoints": []
+    },
+    "options": {
+      "showGenerated": false,
+      "showOutside": true,
+      "grouping": "folder"
+    },
+    "view": {
+      "repos": [
+        {
+          "repo": "/r",
+          "root": "/r",
+          "key": ""
+        }
+      ],
+      "files": [
+        {
+          "status": "modified",
+          "old_path": "src/a.ts",
+          "new_path": "src/a.ts",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": [
+            {
+              "name": "one",
+              "change": "modified",
+              "start_line": 1,
+              "end_line": 10,
+              "used_elsewhere": [
+                {
+                  "path": "lib/x.ts",
+                  "lines": [
+                    1,
+                    4
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "two",
+              "change": "added",
+              "start_line": 12,
+              "end_line": 20,
+              "used_elsewhere": [
+                {
+                  "path": "lib/x.ts",
+                  "lines": [
+                    7
+                  ]
+                },
+                {
+                  "path": "app/b.ts",
+                  "lines": [
+                    2
+                  ]
+                }
+              ]
+            }
+          ],
+          "calls": []
+        },
+        {
+          "status": "modified",
+          "old_path": "src/c.ts",
+          "new_path": "src/c.ts",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": [
+            {
+              "name": "three",
+              "change": "modified",
+              "start_line": 1,
+              "end_line": 10,
+              "used_elsewhere": [
+                {
+                  "path": "lib/x.ts",
+                  "lines": [
+                    9
+                  ]
+                }
+              ]
+            }
+          ],
+          "calls": []
+        },
+        {
+          "status": "modified",
+          "old_path": "tests/a.test.ts",
+          "new_path": "tests/a.test.ts",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": "src/a.ts",
+          "symbols": [],
+          "calls": []
+        }
+      ],
+      "ghosts": [
+        {
+          "path": "app/b.ts",
+          "uses": [
+            [
+              "src/a.ts",
+              [
+                {
+                  "name": "two",
+                  "lines": [
+                    2
+                  ]
+                }
+              ]
+            ]
+          ]
+        },
+        {
+          "path": "lib/x.ts",
+          "uses": [
+            [
+              "src/a.ts",
+              [
+                {
+                  "name": "one",
+                  "lines": [
+                    1,
+                    4
+                  ]
+                },
+                {
+                  "name": "two",
+                  "lines": [
+                    7
+                  ]
+                }
+              ]
+            ],
+            [
+              "src/c.ts",
+              [
+                {
+                  "name": "three",
+                  "lines": [
+                    9
+                  ]
+                }
+              ]
+            ]
+          ]
+        }
+      ],
+      "servers": [],
+      "edges": [
+        {
+          "from": "tests/a.test.ts",
+          "to": "src/a.ts",
+          "uses": [
+            {
+              "name": "one",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                3,
+                5
+              ],
+              "called": true,
+              "defined_at": 1
+            }
+          ]
+        },
+        {
+          "from": "app/b.ts",
+          "to": "src/a.ts",
+          "uses": [
+            {
+              "name": "two",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                2
+              ],
+              "called": false,
+              "defined_at": null
+            }
+          ]
+        },
+        {
+          "from": "lib/x.ts",
+          "to": "src/a.ts",
+          "uses": [
+            {
+              "name": "one",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                1,
+                4
+              ],
+              "called": false,
+              "defined_at": null
+            },
+            {
+              "name": "two",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                7
+              ],
+              "called": false,
+              "defined_at": null
+            }
+          ]
+        },
+        {
+          "from": "lib/x.ts",
+          "to": "src/c.ts",
+          "uses": [
+            {
+              "name": "three",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                9
+              ],
+              "called": false,
+              "defined_at": null
+            }
+          ]
+        }
+      ],
+      "grouping": "folder",
+      "homes": [
+        [
+          "src/a.ts",
+          "src"
+        ],
+        [
+          "src/c.ts",
+          "src"
+        ],
+        [
+          "tests/a.test.ts",
+          "tests"
+        ]
+      ],
+      "batches": []
+    }
+  },
+  {
+    "name": "shows controllers outside the diff that changed code calls",
+    "workspace": {
+      "repos": [
+        {
+          "repo": "/r",
+          "root": "/r",
+          "key": ""
+        }
+      ],
+      "files": [
+        {
+          "status": "modified",
+          "old_path": "web.ts",
+          "new_path": "web.ts",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": []
+        },
+        {
+          "status": "modified",
+          "old_path": "Gen.kt",
+          "new_path": "Gen.kt",
+          "additions": 3,
+          "deletions": 1,
+          "generated": true,
+          "tests": null,
+          "symbols": []
+        }
+      ],
+      "edges": [
+        {
+          "from": "web.ts",
+          "to": "Orders.kt",
+          "uses": [
+            {
+              "name": "getOrder",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                1
+              ],
+              "called": true,
+              "defined_at": 4,
+              "operation": "GET /orders/{id}"
+            },
+            {
+              "name": "cancel",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                1
+              ],
+              "called": true,
+              "defined_at": 1,
+              "operation": "DELETE /orders/{id}"
+            }
+          ]
+        },
+        {
+          "from": "Gen.kt",
+          "to": "Users.kt",
+          "uses": [
+            {
+              "name": "getUser",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                1
+              ],
+              "called": true,
+              "defined_at": 1
+            }
+          ]
+        },
+        {
+          "from": "web.ts",
+          "to": "Orders.kt",
+          "uses": [
+            {
+              "name": "addOrder",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                1
+              ],
+              "called": true,
+              "defined_at": 1
+            }
+          ]
+        }
+      ],
+      "endpoints": [
+        {
+          "path": "Orders.kt",
+          "routes": []
+        },
+        {
+          "path": "Users.kt",
+          "routes": []
+        },
+        {
+          "path": "Uncalled.kt",
+          "routes": []
+        }
+      ]
+    },
+    "options": {
+      "showGenerated": false,
+      "showOutside": false,
+      "grouping": "flow"
+    },
+    "view": {
+      "repos": [
+        {
+          "repo": "/r",
+          "root": "/r",
+          "key": ""
+        }
+      ],
+      "files": [
+        {
+          "status": "modified",
+          "old_path": "web.ts",
+          "new_path": "web.ts",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": [],
+          "calls": []
+        }
+      ],
+      "ghosts": [],
+      "servers": [
+        {
+          "path": "Orders.kt",
+          "operations": [
+            "addOrder",
+            "cancel",
+            "getOrder"
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "from": "web.ts",
+          "to": "Orders.kt",
+          "uses": [
+            {
+              "name": "getOrder",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                1
+              ],
+              "called": true,
+              "defined_at": 4,
+              "operation": "GET /orders/{id}"
+            },
+            {
+              "name": "cancel",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                1
+              ],
+              "called": true,
+              "defined_at": 1,
+              "operation": "DELETE /orders/{id}"
+            }
+          ]
+        },
+        {
+          "from": "web.ts",
+          "to": "Orders.kt",
+          "uses": [
+            {
+              "name": "addOrder",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                1
+              ],
+              "called": true,
+              "defined_at": 1
+            }
+          ]
+        }
+      ],
+      "grouping": "flow",
+      "homes": [
+        [
+          "web.ts",
+          ""
+        ],
+        [
+          "Orders.kt",
+          ""
+        ]
+      ],
+      "batches": []
+    }
+  },
+  {
+    "name": "puts flow cards straight in each repo with several repos",
+    "workspace": {
+      "repos": [
+        {
+          "repo": "/w",
+          "root": "/w",
+          "key": "web"
+        },
+        {
+          "repo": "/a",
+          "root": "/a",
+          "key": "api"
+        }
+      ],
+      "files": [
+        {
+          "status": "modified",
+          "old_path": "web/src/app.ts",
+          "new_path": "web/src/app.ts",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": []
+        },
+        {
+          "status": "modified",
+          "old_path": "api/main.go",
+          "new_path": "api/main.go",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": []
+        },
+        {
+          "status": "modified",
+          "old_path": "api/main_test.go",
+          "new_path": "api/main_test.go",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": "api/main.go",
+          "symbols": [
+            {
+              "name": "TestMain",
+              "change": "modified",
+              "start_line": 1,
+              "end_line": 10,
+              "used_elsewhere": [
+                {
+                  "path": "api/other.go",
+                  "lines": [
+                    3
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "from": "web/src/app.ts",
+          "to": "api/main.go",
+          "uses": [
+            {
+              "name": "serve",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                1
+              ],
+              "called": true,
+              "defined_at": 1
+            }
+          ]
+        }
+      ],
+      "endpoints": []
+    },
+    "options": {
+      "showGenerated": false,
+      "showOutside": true,
+      "grouping": "flow"
+    },
+    "view": {
+      "repos": [
+        {
+          "repo": "/w",
+          "root": "/w",
+          "key": "web"
+        },
+        {
+          "repo": "/a",
+          "root": "/a",
+          "key": "api"
+        }
+      ],
+      "files": [
+        {
+          "status": "modified",
+          "old_path": "web/src/app.ts",
+          "new_path": "web/src/app.ts",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": [],
+          "calls": []
+        },
+        {
+          "status": "modified",
+          "old_path": "api/main.go",
+          "new_path": "api/main.go",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": [],
+          "calls": []
+        },
+        {
+          "status": "modified",
+          "old_path": "api/main_test.go",
+          "new_path": "api/main_test.go",
+          "additions": 3,
+          "deletions": 1,
+          "generated": false,
+          "tests": "api/main.go",
+          "symbols": [
+            {
+              "name": "TestMain",
+              "change": "modified",
+              "start_line": 1,
+              "end_line": 10,
+              "used_elsewhere": [
+                {
+                  "path": "api/other.go",
+                  "lines": [
+                    3
+                  ]
+                }
+              ]
+            }
+          ],
+          "calls": []
+        }
+      ],
+      "ghosts": [
+        {
+          "path": "api/other.go",
+          "uses": [
+            [
+              "api/main_test.go",
+              [
+                {
+                  "name": "TestMain",
+                  "lines": [
+                    3
+                  ]
+                }
+              ]
+            ]
+          ]
+        }
+      ],
+      "servers": [],
+      "edges": [
+        {
+          "from": "web/src/app.ts",
+          "to": "api/main.go",
+          "uses": [
+            {
+              "name": "serve",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                1
+              ],
+              "called": true,
+              "defined_at": 1
+            }
+          ]
+        },
+        {
+          "from": "api/other.go",
+          "to": "api/main_test.go",
+          "uses": [
+            {
+              "name": "TestMain",
+              "changed": true,
+              "confirmed": true,
+              "lines": [
+                3
+              ],
+              "called": false,
+              "defined_at": null
+            }
+          ]
+        }
+      ],
+      "grouping": "flow",
+      "homes": [
+        [
+          "web/src/app.ts",
+          "web"
+        ],
+        [
+          "api/main.go",
+          "api"
+        ],
+        [
+          "api/main_test.go",
+          "api"
+        ],
+        [
+          "api/other.go",
+          "api"
+        ]
+      ],
+      "batches": []
+    }
+  },
+  {
+    "name": "groups files with the same edit in flow, with only shown files",
+    "workspace": {
+      "repos": [
+        {
+          "repo": "/r",
+          "root": "/r",
+          "key": ""
+        }
+      ],
+      "files": [
+        {
+          "status": "modified",
+          "old_path": "a.ts",
+          "new_path": "a.ts",
+          "additions": 1,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": []
+        },
+        {
+          "status": "modified",
+          "old_path": "b.ts",
+          "new_path": "b.ts",
+          "additions": 1,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": []
+        },
+        {
+          "status": "modified",
+          "old_path": "c.ts",
+          "new_path": "c.ts",
+          "additions": 1,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": []
+        },
+        {
+          "status": "modified",
+          "old_path": "d.ts",
+          "new_path": "d.ts",
+          "additions": 1,
+          "deletions": 1,
+          "generated": true,
+          "tests": null,
+          "symbols": []
+        },
+        {
+          "status": "modified",
+          "old_path": "e.ts",
+          "new_path": "e.ts",
+          "additions": 1,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": []
+        },
+        {
+          "status": "modified",
+          "old_path": "f.ts",
+          "new_path": "f.ts",
+          "additions": 1,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": []
+        },
+        {
+          "status": "modified",
+          "old_path": "g.ts",
+          "new_path": "g.ts",
+          "additions": 1,
+          "deletions": 1,
+          "generated": true,
+          "tests": null,
+          "symbols": []
+        }
+      ],
+      "edges": [],
+      "endpoints": [],
+      "same_edits": [
+        {
+          "label": "renamed `foo` → `bar`",
+          "paths": [
+            "a.ts",
+            "b.ts",
+            "c.ts",
+            "d.ts"
+          ]
+        },
+        {
+          "label": "added `x`",
+          "paths": [
+            "e.ts",
+            "f.ts",
+            "g.ts"
+          ]
+        }
+      ]
+    },
+    "options": {
+      "showGenerated": false,
+      "showOutside": false,
+      "grouping": "flow"
+    },
+    "view": {
+      "repos": [
+        {
+          "repo": "/r",
+          "root": "/r",
+          "key": ""
+        }
+      ],
+      "files": [
+        {
+          "status": "modified",
+          "old_path": "a.ts",
+          "new_path": "a.ts",
+          "additions": 1,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": [],
+          "calls": []
+        },
+        {
+          "status": "modified",
+          "old_path": "b.ts",
+          "new_path": "b.ts",
+          "additions": 1,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": [],
+          "calls": []
+        },
+        {
+          "status": "modified",
+          "old_path": "c.ts",
+          "new_path": "c.ts",
+          "additions": 1,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": [],
+          "calls": []
+        },
+        {
+          "status": "modified",
+          "old_path": "e.ts",
+          "new_path": "e.ts",
+          "additions": 1,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": [],
+          "calls": []
+        },
+        {
+          "status": "modified",
+          "old_path": "f.ts",
+          "new_path": "f.ts",
+          "additions": 1,
+          "deletions": 1,
+          "generated": false,
+          "tests": null,
+          "symbols": [],
+          "calls": []
+        }
+      ],
+      "ghosts": [],
+      "servers": [],
+      "edges": [],
+      "grouping": "flow",
+      "homes": [
+        [
+          "a.ts",
+          ""
+        ],
+        [
+          "b.ts",
+          ""
+        ],
+        [
+          "c.ts",
+          ""
+        ],
+        [
+          "e.ts",
+          ""
+        ],
+        [
+          "f.ts",
+          ""
+        ]
+      ],
+      "batches": [
+        {
+          "label": "renamed `foo` → `bar`",
+          "paths": [
+            "a.ts",
+            "b.ts",
+            "c.ts"
+          ]
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,177 @@
+{
+  "rust-analyzer": {
+    "version": "2026-10-26",
+    "home": "https://github.com/rust-lang/rust-analyzer",
+    "files": {
+      "linux-x86_64": {
+        "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-10-26/rust-analyzer-x86_64-unknown-linux-gnu.gz",
+        "sha256": "4c83773525f93b636ed79761389568b4d2a89c05fa7ecc440245032d49ad80ce",
+        "bin": "rust-analyzer-x86_64-unknown-linux-gnu"
+      },
+      "linux-aarch64": {
+        "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-10-26/rust-analyzer-aarch64-unknown-linux-gnu.gz",
+        "sha256": "1b225c4c9ae329ca96e8a75a5bbcb5562a7f1d25c57c8b55d3e02299a3dbe836",
+        "bin": "rust-analyzer-aarch64-unknown-linux-gnu"
+      },
+      "macos-x86_64": {
+        "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-10-26/rust-analyzer-x86_64-apple-darwin.gz",
+        "sha256": "b3e4904877bcf7013a4a342c449cff1bf0ea0b91d5a1a30ac8df3d32142519c0",
+        "bin": "rust-analyzer-x86_64-apple-darwin"
+      },
+      "macos-aarch64": {
+        "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-10-26/rust-analyzer-aarch64-apple-darwin.gz",
+        "sha256": "8fb90cb58f5910d8d8b24ac1a93cca49f053365cbf0eb3c682144ad0a0027dcf",
+        "bin": "rust-analyzer-aarch64-apple-darwin"
+      }
+    }
+  },
+  "clangd": {
+    "version": "23.1.0",
+    "home": "https://github.com/clangd/clangd",
+    "files": {
+      "linux-x86_64": {
+        "url": "https://github.com/clangd/clangd/releases/download/23.1.0/clangd-linux-23.1.0.zip",
+        "sha256": "e53b1a96196095faedb7642cf64964f7fb9ad4a0c1f00dd2c172a3d9dcbafdfd",
+        "bin": "clangd_23.1.0/bin/clangd"
+      },
+      "macos-x86_64": {
+        "url": "https://github.com/clangd/clangd/releases/download/23.1.0/clangd-mac-23.1.0.zip",
+        "sha256": "1082e6638223b785ca2daf0939f13afcd0bb95c84ee9a4bbaff4745365159253",
+        "bin": "clangd_23.1.0/bin/clangd"
+      },
+      "macos-aarch64": {
+        "url": "https://github.com/clangd/clangd/releases/download/23.1.0/clangd-mac-23.1.0.zip",
+        "sha256": "1082e6638223b785ca2daf0939f13afcd0bb95c84ee9a4bbaff4745365159253",
+        "bin": "clangd_23.1.0/bin/clangd"
+      }
+    }
+  },
+  "lua-language-server": {
+    "version": "3.19.2",
+    "home": "https://github.com/LuaLS/lua-language-server",
+    "files": {
+      "linux-x86_64": {
+        "url": "https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-linux-x64.tar.gz",
+        "sha256": "93ad326b10f6c00911dd8c450fa098332dbd8f9f45d1052f5636a2d54479b947",
+        "bin": "bin/lua-language-server"
+      },
+      "linux-aarch64": {
+        "url": "https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-linux-arm64.tar.gz",
+        "sha256": "17b8e401a874440adeb649e5024c364f2bb9d15156c74a40e56d1ae9a1b2e4f2",
+        "bin": "bin/lua-language-server"
+      },
+      "macos-x86_64": {
+        "url": "https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-darwin-x64.tar.gz",
+        "sha256": "6f2174ece5ec63bcd9d5b22b2c902445c1cd9045fafe48c62602448ebf4c09cc",
+        "bin": "bin/lua-language-server"
+      },
+      "macos-aarch64": {
+        "url": "https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-darwin-arm64.tar.gz",
+        "sha256": "79149584320a23bd5fcd5bc31f47a1975acd8a4560a0e89036bb1016fa61687f",
+        "bin": "bin/lua-language-server"
+      }
+    }
+  },
+  "zls": {
+    "version": "0.17.0",
+    "home": "https://github.com/zigtools/zls",
+    "files": {
+      "linux-x86_64": {
+        "url": "https://github.com/zigtools/zls/releases/download/0.17.0/zls-x86_64-linux.tar.xz",
+        "sha256": "dfa4514e1868803fdf2ae56832c88b9d400094d70ea6bb136b57bcc91af10258",
+        "bin": "zls"
+      },
+      "linux-aarch64": {
+        "url": "https://github.com/zigtools/zls/releases/download/0.17.0/zls-aarch64-linux.tar.xz",
+        "sha256": "0d314f3cab30da770328e1b8c84ab89bb308e56dbc26a85ac82429ff02b44873",
+        "bin": "zls"
+      },
+      "macos-x86_64": {
+        "url": "https://github.com/zigtools/zls/releases/download/0.17.0/zls-x86_64-macos.tar.xz",
+        "sha256": "0801481ebf0027620db6729968c069401c7b80f376d35f9f91f480d72c393523",
+        "bin": "zls"
+      },
+      "macos-aarch64": {
+        "url": "https://github.com/zigtools/zls/releases/download/0.17.0/zls-aarch64-macos.tar.xz",
+        "sha256": "2e451358b4f7e2d4b1fccb65db177dbb321c5a98e95f67e09aa72d6ecfb39d20",
+        "bin": "zls"
+      }
+    }
+  },
+  "terraform-ls": {
+    "version": "0.39.0",
+    "home": "https://github.com/hashicorp/terraform-ls",
+    "files": {
+      "linux-x86_64": {
+        "url": "https://releases.hashicorp.com/terraform-ls/0.39.0/terraform-ls_0.39.0_linux_amd64.zip",
+        "sha256": "7750edc736845fd8c04ff0fc6332423c12d8275b358668c8c17e8aedc43ef971",
+        "bin": "terraform-ls"
+      },
+      "linux-aarch64": {
+        "url": "https://releases.hashicorp.com/terraform-ls/0.39.0/terraform-ls_0.39.0_linux_arm64.zip",
+        "sha256": "62f32ea22cb78e5e5667ed638ad6e0fbde30ab59228d073c3c9bb249f89c7f5a",
+        "bin": "terraform-ls"
+      },
+      "macos-x86_64": {
+        "url": "https://releases.hashicorp.com/terraform-ls/0.39.0/terraform-ls_0.39.0_darwin_amd64.zip",
+        "sha256": "cc5bbc5b5a39d12d455c0d2b1e4b3a2c1f237d02d2cf819cf5252358f2d674de",
+        "bin": "terraform-ls"
+      },
+      "macos-aarch64": {
+        "url": "https://releases.hashicorp.com/terraform-ls/0.39.0/terraform-ls_0.39.0_darwin_arm64.zip",
+        "sha256": "6f80fe0b34af184175508f3d9135d8159f5dce4000d9b39540553eb1c267c54b",
+        "bin": "terraform-ls"
+      }
+    }
+  },
+  "basedpyright-langserver": {
+    "version": "1.40.2",
+    "home": "https://github.com/DetachHead/basedpyright",
+    "npm": {
+      "packages": [
+        "basedpyright@1.40.2"
+      ],
+      "bins": {
+        "basedpyright-langserver": "basedpyright"
+      }
+    }
+  },
+  "typescript-language-server": {
+    "version": "6.0.2",
+    "home": "https://github.com/typescript-language-server/typescript-language-server",
+    "npm": {
+      "packages": [
+        "typescript-language-server@6.0.2",
+        "typescript@7.0.2"
+      ],
+      "bins": {
+        "typescript-language-server": "typescript-language-server",
+        "tsc": "typescript"
+      }
+    }
+  },
+  "intelephense": {
+    "version": "1.18.5",
+    "home": "https://intelephense.com",
+    "npm": {
+      "packages": [
+        "intelephense@1.18.5"
+      ],
+      "bins": {
+        "intelephense": "intelephense"
+      }
+    }
+  },
+  "bash-language-server": {
+    "version": "5.8.1",
+    "home": "https://github.com/bash-lsp/bash-language-server",
+    "npm": {
+      "packages": [
+        "bash-language-server@5.8.1"
+      ],
+      "bins": {
+        "bash-language-server": "bash-language-server"
+      }
+    }
+  }
+}

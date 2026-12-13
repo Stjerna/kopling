@@ -1,0 +1,12 @@
+{"type":"mode","mode":"default"}
+{"type":"user","isSidechain":false,"uuid":"u1","message":{"role":"user","content":"Review comment from kopling.\nSecond line."}}
+{"type":"attachment","isSidechain":false,"uuid":"a1"}
+{"type":"assistant","isSidechain":false,"uuid":"m1","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Let me look."}]}}
+{"type":"assistant","isSidechain":false,"uuid":"m2","message":{"role":"assistant","content":[{"type":"text","text":"I'll read the settings first."}]}}
+{"type":"assistant","isSidechain":false,"uuid":"m3","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"src/settings.rs"}}]}}
+{"type":"user","isSidechain":false,"uuid":"u2","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"fn main() {}"}]}}
+{"type":"assistant","isSidechain":true,"uuid":"s1","message":{"role":"assistant","content":[{"type":"text","text":"A subagent's words."}]}}
+{"type":"user","isMeta":true,"uuid":"u3","message":{"role":"user","content":"<system-reminder>added by Claude Code</system-reminder>"}}
+{"type":"assistant","isSidechain":false,"uuid":"m4","message":{"role":"assistant","content":[{"type":"text","text":"Done: it parses the file first now."}]}}
+{"type":"user","isSidechain":false,"uuid":"u4","message":{"role":"user","content":"yes hello"}}
+{"type":"assistant","isSidechain":false,"uuid":"m5","message":{"role":"assistant","content":[{"type":"text","text":"Hello!"}]}}

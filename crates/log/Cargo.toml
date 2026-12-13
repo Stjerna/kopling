@@ -1,0 +1,17 @@
+[package]
+name = "kopling-log"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kopling-dirs.workspace = true
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std", "ansi"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

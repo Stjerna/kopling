@@ -1,0 +1,25 @@
+[package]
+name = "kopling-graph"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+kopling-git.workspace = true
+kopling-lsp.workspace = true
+kopling-syntax.workspace = true
+git2.workspace = true
+globset = "0.4"
+regex.workspace = true
+serde.workspace = true
+toml = "0.9"
+yaml-rust2.workspace = true
+
+[dev-dependencies]
+kopling-test-support.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

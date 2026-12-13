@@ -1,0 +1,20 @@
+[package]
+name = "kopling-comments"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kopling-dirs.workspace = true
+kopling-git.workspace = true
+anyhow.workspace = true
+globset = "0.4"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
