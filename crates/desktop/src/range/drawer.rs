@@ -669,8 +669,8 @@ impl Drawer {
             .pt_1()
             .pb_2()
             .child(tab("commits", "Commits", Page::Commits, cx))
-            .when(self.has_pulls(cx), |el| {
-                el.child(tab("pull-requests", "Pull requests", Page::Pulls, cx))
+            .when_some(self.pulls_host(cx), |el, (host, _)| {
+                el.child(tab("pull-requests", host.requests(), Page::Pulls, cx))
             })
             .child(tab("worktrees", "Worktrees", Page::Worktrees, cx))
             .when(self.page == Page::Commits, |el| {
@@ -693,9 +693,9 @@ impl Drawer {
             })
     }
 
-    /// Whether the Pull requests tab shows: `gh` is logged in to the
-    /// repo's host.
-    fn has_pulls(&self, cx: &App) -> bool {
+    /// The code host whose change requests the drawer's tab shows, and
+    /// who is logged in there: its CLI is logged in to the repo's server.
+    fn pulls_host(&self, cx: &App) -> Option<(crate::hosts::HostKind, String)> {
         let remote = self.repo_now(cx).remote;
         crate::github::review::pulls::available(remote.as_deref(), cx)
     }
@@ -708,14 +708,11 @@ impl Drawer {
             return;
         }
         let range = self.repo_now(cx).range;
-        let current = range.as_ref().and_then(DiffRange::pr_number);
-        let host = self
-            .repo_now(cx)
-            .remote
-            .and_then(|u| crate::github::logic::host_of(&u).map(String::from));
-        let viewer = crate::github::hub(cx)
-            .zip(host)
-            .and_then(|(h, host)| h.read(cx).viewer_on(&host));
+        let current = range.as_ref().and_then(DiffRange::change_number);
+        let Some((host, viewer)) = self.pulls_host(cx) else {
+            return;
+        };
+        let viewer = Some(viewer);
         let drawer = cx.entity().downgrade();
         let on_pick: crate::github::review::pulls::OnPick =
             std::rc::Rc::new(move |range, window, cx| {
@@ -724,7 +721,7 @@ impl Drawer {
         let (server, repo) = (self.server.clone(), self.repo.clone());
         let pulls = cx.new(|cx| {
             crate::github::review::pulls::PullsTab::new(
-                server, repo, current, viewer, on_pick, window, cx,
+                server, repo, host, current, viewer, on_pick, window, cx,
             )
         });
         pulls.update(cx, |p, cx| p.focus(window, cx));

@@ -24,18 +24,18 @@ pub(super) fn form(
     let send = look.panel.clone();
     let post = look.panel.clone();
     let choose = look.panel.clone();
-    // Where it goes: the tab's agent, unless it's an answer on GitHub.
-    let on_github = match shown.writing {
+    // Where it goes: the tab's agent, unless it's an answer on the code host.
+    let on_host = match shown.writing {
         Some(Writing::Reply(root)) => shown
             .laid
             .threads
             .iter()
-            .any(|t| t.root().id == root && t.root().place == Place::GitHub),
+            .any(|t| t.root().id == root && matches!(t.root().place, Place::Host(_))),
         _ => !shown.agents.on,
     };
     let (to, held) = shown.agents.target(shown.writing);
-    let held = held.filter(|_| !on_github);
-    let to_agent = (shown.agents.on && !on_github).then(|| {
+    let held = held.filter(|_| !on_host);
+    let to_agent = (shown.agents.on && !on_host).then(|| {
         let words = match &to {
             Some(to) => format!("To {to} ▾"),
             None => "Select agent ▾".to_string(),
@@ -94,7 +94,7 @@ pub(super) fn form(
                 // A new comment on a file in a pull request can suggest
                 // the line it's on, if the line is on the new side.
                 .when(
-                    shown.github
+                    shown.host.is_some()
                         && matches!(shown.writing, Some(Writing::New(at)) if at.side == CommentSide::New),
                     |el| {
                         el.child(
@@ -126,7 +126,7 @@ pub(super) fn form(
                         let _ = cancel.update(cx, |p, cx| p.stop_writing(window, cx));
                     }),
                 )
-                .when(shown.agents.on || on_github, |el| {
+                .when(shown.agents.on || on_host, |el| {
                     el.child(
                         small_button(
                             "send-comment".into(),
@@ -143,28 +143,28 @@ pub(super) fn form(
                         }),
                     )
                 })
-                // A new comment on a file in a pull request can go to
-                // GitHub instead.
-                .when(
-                    shown.github
-                        && shown.agents.on
-                        && matches!(shown.writing, Some(Writing::New(_))),
-                    |el| {
+                // A new comment on a file in a change request can go to
+                // its code host instead.
+                .when_some(
+                    shown.host.filter(|_| {
+                        shown.agents.on && matches!(shown.writing, Some(Writing::New(_)))
+                    }),
+                    |el, host| {
                         el.child(
                             small_button(
                                 "post-github".into(),
                                 "post-github".into(),
                                 if sending {
-                                    "Sending…"
+                                    "Sending…".to_string()
                                 } else {
-                                    "Post on GitHub"
+                                    format!("Post on {}", host.name())
                                 },
                                 look,
                                 false,
                             )
                             .on_click(move |_, window, cx| {
-                                let _ =
-                                    post.update(cx, |p, cx| p.send_to(Place::GitHub, window, cx));
+                                let _ = post
+                                    .update(cx, |p, cx| p.send_to(Place::Host(host), window, cx));
                             }),
                         )
                     },

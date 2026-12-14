@@ -2,6 +2,7 @@
 //! keys, the commit menu, and dragging over rows.
 
 use super::*;
+use crate::hosts::HostKind;
 
 impl Drawer {
     /// Shows `next`. `stay` keeps the drawer open, so a shift-click can
@@ -164,14 +165,13 @@ impl Drawer {
             .separator()
             .item(right_click::copy("Copy hash", commit.id.clone()))
             .item(right_click::copy("Copy message", commit.summary.clone()));
-        match self
-            .repo_now(cx)
-            .remote
-            .filter(|r| r.contains("github.com"))
-        {
-            Some(remote) => menu
+        match self.repo_now(cx).remote.and_then(|r| web_host(r, cx)) {
+            Some((HostKind::GitHub, remote)) => menu
                 .separator()
                 .link("Open on GitHub", format!("{remote}/commit/{}", commit.id)),
+            Some((HostKind::GitLab, remote)) => menu
+                .separator()
+                .link("Open on GitLab", format!("{remote}/-/commit/{}", commit.id)),
             None => menu,
         }
     }
@@ -308,4 +308,11 @@ impl Drawer {
             cx.notify();
         }
     }
+}
+
+/// The code host of a remote's page, when kopling knows its links:
+/// github.com, or GitLab.
+pub(super) fn web_host(remote: String, cx: &App) -> Option<(HostKind, String)> {
+    let kind = crate::gitlab::kind_of_url(&remote, cx);
+    (kind == HostKind::GitLab || remote.contains("github.com")).then_some((kind, remote))
 }

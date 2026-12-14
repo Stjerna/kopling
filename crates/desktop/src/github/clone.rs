@@ -9,12 +9,15 @@ use gpui_kit::*;
 
 use super::{Hub, OnCloned, look};
 use crate::api;
+use crate::hosts::HostKind;
 use crate::server::Server;
 use crate::theme::Palette;
 
 pub struct CloneDialog {
     server: Server,
     hub: WeakEntity<Hub>,
+    /// The code host to clone from: through `gh` or `glab`.
+    kind: HostKind,
     host: String,
     /// Like `owner/name`.
     repo: String,
@@ -29,9 +32,11 @@ pub struct CloneDialog {
 }
 
 impl CloneDialog {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         server: Server,
         hub: WeakEntity<Hub>,
+        kind: HostKind,
         host: String,
         repo: String,
         then: OnCloned,
@@ -50,7 +55,12 @@ impl CloneDialog {
         )];
         // The folder used last, unless something was typed by then.
         let asked = server.clone();
-        let work = cx.background_spawn(async move { api::github::clone_dir(&asked) });
+        let work = cx.background_spawn(async move {
+            match kind {
+                HostKind::GitHub => api::github::clone_dir(&asked),
+                HostKind::GitLab => api::gitlab::clone_dir(&asked),
+            }
+        });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Some(dir)) = work.await else {
                 return;
@@ -65,6 +75,7 @@ impl CloneDialog {
         CloneDialog {
             server,
             hub,
+            kind,
             host,
             repo,
             then,
@@ -98,8 +109,13 @@ impl CloneDialog {
         self.error = None;
         cx.notify();
         let (server, host, repo) = (self.server.clone(), self.host.clone(), self.repo.clone());
-        let work =
-            cx.background_spawn(async move { api::github::clone(&server, &host, &repo, &into) });
+        let kind = self.kind;
+        let work = cx.background_spawn(async move {
+            match kind {
+                HostKind::GitHub => api::github::clone(&server, &host, &repo, &into),
+                HostKind::GitLab => api::gitlab::clone(&server, &host, &repo, &into),
+            }
+        });
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| match result {

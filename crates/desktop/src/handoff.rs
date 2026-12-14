@@ -39,9 +39,13 @@ pub struct Open {
     pub pull: Option<Pull>,
 }
 
-/// A pull request on GitHub, as a notification names it.
+/// A pull request on GitHub, or a merge request on GitLab, as a
+/// notification names it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pull {
+    /// Its code host.
+    #[serde(default)]
+    pub kind: crate::hosts::HostKind,
     pub host: String,
     /// Like `owner/repo`.
     pub repo: String,

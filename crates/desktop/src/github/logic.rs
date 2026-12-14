@@ -2,7 +2,7 @@
 //! filter, the review marks, the host to log in to, and pull request
 //! ranges.
 
-use super::data::{Author, PullRequest, PullRequestFilters, Repo, Review, Verdict};
+use super::data::{Author, MyPullRequests, PullRequest, PullRequestFilters, Repo, Review, Verdict};
 use crate::graph::DiffRange;
 
 /// The host GitHub.com logins go to.
@@ -25,7 +25,13 @@ pub fn filter_pull_requests<'a>(list: &'a [PullRequest], query: &str) -> Vec<&'a
         .filter(|pr| {
             ws.is_empty()
                 || matches(
-                    &format!("#{} {} {} {}", pr.number, pr.title, pr.repo, pr.author),
+                    &format!(
+                        "{} {} {} {}",
+                        pr.kind.mark(pr.number),
+                        pr.title,
+                        pr.repo,
+                        pr.author
+                    ),
                     &ws,
                 )
         })
@@ -123,11 +129,11 @@ pub fn host_of(url: &str) -> Option<&str> {
     (!host.is_empty()).then_some(host)
 }
 
-/// The host to log in to: GitHub.com, or the Enterprise host as typed,
+/// The host to log in to: `dotcom`, or your own server as typed,
 /// without `https://` or a path. Empty when none was typed.
-pub fn login_host(enterprise: bool, typed: &str) -> String {
+pub fn login_host(dotcom: &str, enterprise: bool, typed: &str) -> String {
     if !enterprise {
-        return DEFAULT_HOST.into();
+        return dotcom.into();
     }
     let t = typed.trim();
     let t = t
@@ -137,17 +143,47 @@ pub fn login_host(enterprise: bool, typed: &str) -> String {
     t.split('/').next().unwrap_or("").to_string()
 }
 
-/// The Enterprise host to fill in: the open repo's, when it isn't
-/// GitHub.com and isn't logged in yet.
-pub fn enterprise_guess(suggested: Option<&str>, connected: &[&str]) -> Option<String> {
+/// Your own server to fill in: the open repo's, when it isn't `dotcom`
+/// and isn't logged in yet.
+pub fn enterprise_guess(
+    dotcom: &str,
+    suggested: Option<&str>,
+    connected: &[&str],
+) -> Option<String> {
     suggested
-        .filter(|h| !h.is_empty() && *h != DEFAULT_HOST && !connected.contains(h))
+        .filter(|h| !h.is_empty() && *h != dotcom && !connected.contains(h))
         .map(String::from)
+}
+
+/// GitHub's and GitLab's lists as one: each group newest first, and the
+/// authors counted across both, most first.
+pub fn merge_pull_requests(mut a: MyPullRequests, b: MyPullRequests) -> MyPullRequests {
+    a.review_requested.extend(b.review_requested);
+    a.authored.extend(b.authored);
+    for group in [&mut a.review_requested, &mut a.authored] {
+        group.sort_by(|x, y| y.updated_at.cmp(&x.updated_at));
+    }
+    for m in b.authors {
+        match a
+            .authors
+            .iter_mut()
+            .find(|x| x.login.eq_ignore_ascii_case(&m.login))
+        {
+            Some(x) => x.count += m.count,
+            None => a.authors.push(m),
+        }
+    }
+    a.authors.sort_by(|x, y| {
+        y.count
+            .cmp(&x.count)
+            .then_with(|| x.login.to_lowercase().cmp(&y.login.to_lowercase()))
+    });
+    a
 }
 
 /// The pull request a range shows, if it was opened from a list.
 pub fn pr_number(range: &DiffRange) -> Option<u64> {
-    range.pr_number()
+    range.change_number()
 }
 
 /// How often live mode asks the remote about a pull request on the
@@ -275,6 +311,7 @@ mod tests {
 
     fn pr(number: u64, title: &str, repo: &str, author: &str) -> PullRequest {
         PullRequest {
+            kind: Default::default(),
             host: "github.com".into(),
             repo: repo.into(),
             number,
@@ -294,6 +331,7 @@ mod tests {
 
     fn repo(name: &str, description: Option<&str>) -> Repo {
         Repo {
+            kind: Default::default(),
             host: "github.com".into(),
             repo: name.into(),
             description: description.map(String::from),
@@ -388,6 +426,7 @@ mod tests {
         assert_eq!(refs("refs/kopling/pr/7").label(), "PR #7");
         assert_eq!(pr_number(&refs("refs/heads/pr/7")), None);
         assert_eq!(pr_number(&refs("refs/kopling/pr/7x")), None);
+        assert_eq!(pr_number(&refs("refs/kopling/mr/7")), Some(7));
         assert_eq!(
             pr_number(&DiffRange::Branch {
                 base: "main".into()
@@ -443,30 +482,50 @@ mod tests {
 
     #[test]
     fn picks_the_host_to_log_in_to() {
-        assert_eq!(login_host(false, "anything"), "github.com");
+        assert_eq!(login_host(DEFAULT_HOST, false, "anything"), "github.com");
         assert_eq!(
-            login_host(true, " https://ghe.example.com/login "),
+            login_host(DEFAULT_HOST, true, " https://ghe.example.com/login "),
             "ghe.example.com"
         );
         assert_eq!(
-            login_host(true, "ghe.example.com:8443"),
+            login_host(DEFAULT_HOST, true, "ghe.example.com:8443"),
             "ghe.example.com:8443"
         );
-        assert_eq!(login_host(true, "  "), "");
+        assert_eq!(login_host(DEFAULT_HOST, true, "  "), "");
     }
 
     #[test]
     fn guesses_the_enterprise_host() {
         assert_eq!(
-            enterprise_guess(Some("ghe.example.com"), &[]).as_deref(),
+            enterprise_guess(DEFAULT_HOST, Some("ghe.example.com"), &[]).as_deref(),
             Some("ghe.example.com")
         );
-        assert_eq!(enterprise_guess(Some("github.com"), &[]), None);
         assert_eq!(
-            enterprise_guess(Some("ghe.example.com"), &["ghe.example.com"]),
+            enterprise_guess(DEFAULT_HOST, Some("github.com"), &[]),
             None
         );
-        assert_eq!(enterprise_guess(None, &[]), None);
+        assert_eq!(
+            enterprise_guess(DEFAULT_HOST, Some("ghe.example.com"), &["ghe.example.com"]),
+            None
+        );
+        assert_eq!(enterprise_guess(DEFAULT_HOST, None, &[]), None);
+    }
+
+    #[test]
+    fn gitlab_logs_in_to_gitlab_com_or_your_own_server() {
+        assert_eq!(login_host("gitlab.com", false, "anything"), "gitlab.com");
+        assert_eq!(
+            login_host("gitlab.com", true, "https://git.example.com/group"),
+            "git.example.com"
+        );
+        assert_eq!(
+            enterprise_guess("gitlab.com", Some("gitlab.com"), &[]),
+            None
+        );
+        assert_eq!(
+            enterprise_guess("gitlab.com", Some("git.example.com"), &[]).as_deref(),
+            Some("git.example.com")
+        );
     }
 
     #[test]
@@ -548,5 +607,39 @@ mod tests {
         assert_eq!(repo_sub(&r, now), "The app · pushed 3 days ago");
         r.description = None;
         assert_eq!(repo_sub(&r, now), "pushed 3 days ago");
+    }
+
+    #[test]
+    fn merges_both_hosts_newest_first_and_counts_authors_across() {
+        use crate::hosts::HostKind;
+        let at = |mut p: PullRequest, when: &str| {
+            p.updated_at = when.into();
+            p
+        };
+        let author = |login: &str, count| Author {
+            login: login.into(),
+            count,
+        };
+        let github = MyPullRequests {
+            review_requested: vec![at(pr(1, "a", "me/app", "ann"), "2026-12-01")],
+            authored: vec![],
+            authors: vec![author("ann", 1)],
+        };
+        let mut seven = at(pr(7, "b", "g/app", "Ann"), "2026-12-03");
+        seven.kind = HostKind::GitLab;
+        let gitlab = MyPullRequests {
+            review_requested: vec![seven],
+            authored: vec![at(pr(3, "c", "g/app", "me"), "2026-12-02")],
+            authors: vec![author("Ann", 1), author("bo", 1)],
+        };
+        let all = merge_pull_requests(github, gitlab);
+        assert_eq!(numbers(all.review_requested.iter().collect()), vec![7, 1]);
+        assert_eq!(all.authored.len(), 1);
+        assert_eq!(all.authors, [author("ann", 2), author("bo", 1)]);
+        assert_eq!(
+            numbers(filter_pull_requests(&all.review_requested, "!7")),
+            vec![7]
+        );
+        assert!(filter_pull_requests(&all.review_requested, "#7").is_empty());
     }
 }

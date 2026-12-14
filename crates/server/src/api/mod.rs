@@ -16,8 +16,20 @@ use crate::guard;
 use crate::state::AppState;
 
 pub(crate) use comments::AUTHOR;
-#[cfg(feature = "github")]
-pub(crate) use github::review_requested;
+/// The change requests waiting for your review, on each code host the
+/// build has, apart: one host failing leaves the other's alone.
+#[cfg(any(feature = "github", feature = "gitlab"))]
+pub(crate) fn review_requested() -> Vec<(
+    kopling_hosts::HostKind,
+    anyhow::Result<Vec<kopling_hosts::home::HomePullRequest>>,
+)> {
+    vec![
+        #[cfg(feature = "github")]
+        (kopling_hosts::HostKind::GitHub, github::review_requested()),
+        #[cfg(feature = "gitlab")]
+        (kopling_hosts::HostKind::GitLab, gitlab::review_requested()),
+    ]
+}
 pub(crate) use lsp::InstallState;
 
 mod agents;
@@ -29,6 +41,9 @@ mod features;
 mod git;
 #[cfg(feature = "github")]
 mod github;
+#[cfg(feature = "gitlab")]
+mod gitlab;
+mod host;
 mod live;
 mod lsp;
 mod onboarding;
@@ -120,6 +135,9 @@ pub(crate) fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/desktop", get(desktop::listen))
         .route("/api/desktop/open", post(desktop::open))
         .route("/api/features", get(features::list));
+    let routes = routes.merge(host::routes());
+    #[cfg(feature = "gitlab")]
+    let routes = routes.merge(gitlab::routes());
     #[cfg(feature = "github")]
     let routes = routes.merge(github::routes());
     routes

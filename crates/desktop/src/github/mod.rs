@@ -30,6 +30,7 @@ use gpui_kit::*;
 
 use crate::api;
 use crate::graph::DiffRange;
+use crate::hosts::HostKind;
 use crate::server::Server;
 use crate::theme::Palette;
 use clone::CloneDialog;
@@ -168,9 +169,9 @@ impl Hub {
         Some(status.account_on(host)?.login.clone())
     }
 
-    /// Shows the login dialog. `first` is the prompt on the first run.
-    /// `suggested` is the open repo's host, filled in for an Enterprise
-    /// server.
+    /// Shows GitHub's login dialog. `first` is the prompt on the first
+    /// run. `suggested` is the open repo's host, filled in for an
+    /// Enterprise server.
     pub fn show_connect(
         &mut self,
         first: bool,
@@ -179,18 +180,41 @@ impl Hub {
         cx: &mut Context<Self>,
     ) {
         let status = self.status.clone().unwrap_or_default();
+        self.show_login(HostKind::GitHub, first, status, suggested, window, cx);
+    }
+
+    /// Shows the login dialog for `kind`, with who is logged in there.
+    pub fn show_login(
+        &mut self,
+        kind: HostKind,
+        first: bool,
+        status: Status,
+        suggested: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let server = self.server.clone();
         let hub = cx.entity().downgrade();
         let dialog = cx.new(|cx| {
-            ConnectDialog::new(server, hub, first, status, suggested.as_deref(), window, cx)
+            ConnectDialog::new(
+                server,
+                kind,
+                hub,
+                first,
+                status,
+                suggested.as_deref(),
+                window,
+                cx,
+            )
         });
         self.show(Shown::Connect(dialog), window, cx);
     }
 
-    /// Asks where to clone `repo` from `host`, clones it, and gives
-    /// `then` its folder.
+    /// Asks where to clone `repo` from `host`, on code host `kind`, clones
+    /// it, and gives `then` its folder.
     pub fn show_clone(
         &mut self,
+        kind: crate::hosts::HostKind,
         host: String,
         repo: String,
         then: OnCloned,
@@ -199,7 +223,7 @@ impl Hub {
     ) {
         let server = self.server.clone();
         let hub = cx.entity().downgrade();
-        let dialog = cx.new(|cx| CloneDialog::new(server, hub, host, repo, then, window, cx));
+        let dialog = cx.new(|cx| CloneDialog::new(server, hub, kind, host, repo, then, window, cx));
         self.show(Shown::Clone(dialog), window, cx);
     }
 
@@ -235,11 +259,11 @@ impl Hub {
             return;
         };
         let d = d.read(cx);
-        let (waiting, first) = (d.waiting(), d.first);
+        let (waiting, first, kind) = (d.waiting(), d.first, d.kind);
         let server = self.server.clone();
         if waiting {
             let server = server.clone();
-            cx.background_spawn(async move { api::github::cancel_login(&server) })
+            cx.background_spawn(async move { connect::cancel_login(kind, &server) })
                 .detach();
         }
         if first {
@@ -278,13 +302,34 @@ pub fn connect(window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Opens the login dialog for GitLab: **Connect to GitLab…** in
+/// Settings.
+pub fn connect_gitlab(window: &mut Window, cx: &mut App) {
+    let status = crate::gitlab::hub(cx)
+        .and_then(|h| h.read(cx).status.clone())
+        .unwrap_or_default();
+    if let Some(hub) = hub(cx) {
+        let status = connect::gitlab_status(status);
+        hub.update(cx, |h, cx| {
+            h.show_login(HostKind::GitLab, false, status, None, window, cx)
+        });
+    }
+}
+
 /// The dialog over the window, if one shows: one line in the window's
 /// render, after the body.
 pub fn dialog(pal: Palette, cx: &App) -> Option<AnyElement> {
     let hub = hub(cx)?;
     let (title, width, view): (&str, f32, AnyView) = match &hub.read(cx).dialog {
         None => return None,
-        Some(Shown::Connect(d)) => ("Connect to GitHub", 480.0, d.clone().into()),
+        Some(Shown::Connect(d)) => (
+            match d.read(cx).kind {
+                HostKind::GitHub => "Connect to GitHub",
+                HostKind::GitLab => "Connect to GitLab",
+            },
+            480.0,
+            d.clone().into(),
+        ),
         Some(Shown::Clone(d)) => ("Clone repo", 520.0, d.clone().into()),
     };
     let close = Box::new(move |window: &mut Window, cx: &mut App| {

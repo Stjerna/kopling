@@ -4,6 +4,35 @@ Each release lists what was added, changed or removed. The release
 script copies the section for the tag into the release notes, and
 stops if there is none.
 
+## v0.51.0
+
+### Added
+
+- GitLab merge requests, on gitlab.com and your own GitLab server. Log
+  in under **Settings › Accounts**, through GitLab's CLI,
+  `glab`. Then a GitLab repo's range picker has a **Merge requests**
+  tab. Open one to see its changes, with live refresh as commits come.
+- On a merge request: **Review** to approve it or comment, and line
+  comments in the diff, with answers and **Resolve**.
+- **Open on GitLab** in the right-click menus of commits, branches and
+  tags, for repos on GitLab.
+- The home screen lists your GitLab merge requests and projects next to
+  GitHub's, with approvals and pipelines. Clone a project from there.
+- A notification when someone asks for your review of a merge request.
+- Emoji on GitLab line comments.
+- **Open together** works for merge requests too: a second one of the
+  same project opens from a worktree.
+
+### Changed
+
+- Settings › **GitHub** is now **Accounts**: your GitHub and GitLab
+  logins, worktrees and the clone folder.
+
+### Fixed
+
+- The clone dialog no longer suggests a folder inside kopling's own
+  worktree folder.
+
 ## v0.50.0
 
 ### Added

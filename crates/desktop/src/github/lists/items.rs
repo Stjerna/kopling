@@ -41,6 +41,7 @@ impl Lists {
         let menu_url = pr.url.clone();
         let menu_head = pr.head.clone();
         let menu_checks = pr.checks;
+        let menu_kind = pr.kind;
         let picked = pr.clone();
         let mono = cx.theme().mono_font_family.clone();
         let line = div()
@@ -54,7 +55,7 @@ impl Lists {
                     .font_family(mono.clone())
                     .text_size(px(12.0))
                     .text_color(pal.muted)
-                    .child(format!("#{}", pr.number)),
+                    .child(pr.kind.mark(pr.number)),
             )
             .child(
                 div()
@@ -126,7 +127,7 @@ impl Lists {
             }));
         spot(
             row.context_menu(move |menu, _, _| {
-                look::pr_menu(menu, &menu_url, &menu_head, menu_checks)
+                look::pr_menu(menu, menu_kind, &menu_url, &menu_head, menu_checks)
             }),
             format!("pr:{key}"),
         )

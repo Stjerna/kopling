@@ -70,9 +70,10 @@ impl DiffRange {
             DiffRange::LastCommits { n: 1 } => "Last commit".into(),
             DiffRange::LastCommits { n } => format!("Last {n} commits"),
             DiffRange::Branch { base } => format!("HEAD vs {base}"),
-            DiffRange::Refs { .. } if self.pr_number().is_some() => {
-                format!("PR #{}", self.pr_number().unwrap_or_default())
-            }
+            DiffRange::Refs { .. } if self.change_request().is_some() => self
+                .change_request()
+                .map(|(host, n)| host.label(n))
+                .unwrap_or_default(),
             DiffRange::Refs { from, to } if *from == format!("{to}^") => format!("Commit {to}"),
             DiffRange::Refs { from, to } => match from.strip_suffix('^') {
                 Some(first) => format!("Commits {first} to {to}"),
@@ -81,17 +82,25 @@ impl DiffRange {
         }
     }
 
-    /// The pull request it shows, when it was opened from a GitHub list:
-    /// those are downloaded to `refs/kopling/pr/NUMBER`.
-    pub fn pr_number(&self) -> Option<u64> {
+    /// The change request it shows, when it was opened from a list: the
+    /// server downloads those to `refs/kopling/pr/7` (GitHub) or
+    /// `refs/kopling/mr/7` (GitLab).
+    pub fn change_request(&self) -> Option<(crate::hosts::HostKind, u64)> {
         let DiffRange::Refs { to, .. } = self else {
             return None;
         };
-        let n = to.strip_prefix("refs/kopling/pr/")?;
-        if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        n.parse().ok()
+        crate::hosts::HostKind::ALL.into_iter().find_map(|host| {
+            let n = to.strip_prefix(host.refs())?;
+            if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            Some((host, n.parse().ok()?))
+        })
+    }
+
+    /// The number of the change request it shows, on any host.
+    pub fn change_number(&self) -> Option<u64> {
+        self.change_request().map(|(_, n)| n)
     }
 
     /// Its fields in a query, like `kind=branch&base=main`, unencoded.

@@ -26,10 +26,12 @@ tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros"] }
 ureq = { version = "3.4.2", default-features = false, features = ["rustls"] }
 
 [features]
-default = ["github"]
+default = ["github", "gitlab"]
 # GitHub pull requests, reviews and the home screen's lists. See
 # crates/server/Cargo.toml.
 github = ["kopling-server/github"]
+# GitLab merge requests. See crates/server/Cargo.toml.
+gitlab = ["kopling-server/gitlab"]
 
 [dev-dependencies]
 flate2 = "1.1.10"

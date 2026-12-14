@@ -212,6 +212,7 @@ impl SummaryPanel {
         cx: &mut Context<Self>,
     ) -> Div {
         let open = self.pr_open.contains(repo);
+        let host = crate::gitlab::kind_of_url(&info.url, cx);
         let base = window.text_style().font();
         let url = info.url.clone();
         let link = spot(
@@ -221,7 +222,7 @@ impl SummaryPanel {
                 .text_color(pal.accent)
                 .cursor_pointer()
                 .hover(|el| el.underline())
-                .child("On GitHub")
+                .child(format!("On {}", host.name()))
                 .on_click(move |_, _, cx| {
                     // Not a click on the row too, which folds the card.
                     cx.stop_propagation();
@@ -231,8 +232,8 @@ impl SummaryPanel {
         );
         let mut meta = vec![
             div().w(px(10.0)).child(if open { "▾" } else { "▸" }),
-            div().font_weight(FontWeight::SEMIBOLD).child("GitHub"),
-            div().child(format!("#{}", info.number)),
+            div().font_weight(FontWeight::SEMIBOLD).child(host.name()),
+            div().child(host.mark(info.number)),
         ];
         if !info.author.is_empty() {
             meta.push(div().child(format!("by {}", info.author)));

@@ -74,8 +74,9 @@ pub(super) struct LineComments {
     pub width: f32,
     /// The form's height, as it last drew.
     measured: Rc<Cell<f32>>,
-    /// The open file is in a pull request on GitHub, which takes comments.
-    github: bool,
+    /// The code host the open file's change request is on, which takes
+    /// comments. `None` when it's in none.
+    host: Option<crate::hosts::HostKind>,
     /// What the tab's agents say, for this file's repo.
     agents: AgentsNow,
     /// When the app first saw each send being answered, by its comment.
@@ -132,7 +133,7 @@ impl Default for LineComments {
             form: None,
             width: CARD_MAX,
             measured: Rc::default(),
-            github: false,
+            host: None,
             agents: AgentsNow::default(),
             since: HashMap::new(),
         }
@@ -153,8 +154,8 @@ pub(super) struct Shown {
     takes: Option<Rc<HashSet<LineAt>>>,
     /// How wide a card is, by the panel.
     card: f32,
-    /// Comments go to GitHub too: say which place a thread is in.
-    github: bool,
+    /// Comments go to this code host too: say which place a thread is in.
+    host: Option<crate::hosts::HostKind>,
     /// The comment whose emoji to pick from show.
     reacting: Option<u64>,
     /// What the agents say.
@@ -170,7 +171,7 @@ impl Shown {
     /// Whether the code row takes a comment: it shows the `+`.
     pub fn takes(&self, code: &Code) -> Option<LineAt> {
         // Nowhere for a comment to go.
-        if !self.agents.on && !self.github {
+        if !self.agents.on && self.host.is_none() {
             return None;
         }
         let at = line_at(code)?;
@@ -231,7 +232,7 @@ impl DiffPanel {
             },
             replies: Vec::new(),
         };
-        let github = m.review_target(&self.repo).is_some();
+        let host = m.review_target(&self.repo).map(|t| t.host);
         // Off while stepping: comments are on the whole range's lines.
         let threads = match self.path().filter(|_| !m.stepping()) {
             Some(path) => {
@@ -254,15 +255,13 @@ impl DiffPanel {
             })
             .collect();
         let c = &mut self.comments;
-        let changed = c.version != version
-            || c.github != github
-            || c.threads != threads
-            || c.agents != agents;
+        let changed =
+            c.version != version || c.host != host || c.threads != threads || c.agents != agents;
         for (_, d) in &agents.sends {
             c.since.entry(d.id).or_insert_with(std::time::Instant::now);
         }
         c.version = version;
-        c.github = github;
+        c.host = host;
         c.threads = threads;
         c.agents = agents;
         changed
@@ -345,7 +344,7 @@ impl DiffPanel {
             measured: c.measured.clone(),
             takes,
             card,
-            github: c.github,
+            host: c.host,
             reacting: c.ui.reacting,
             agents: c.agents.clone(),
         };

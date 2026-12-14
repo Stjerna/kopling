@@ -10,7 +10,8 @@ use kopling_git::actions::{NETWORK_TIMEOUT, run};
 use serde::{Deserialize, Serialize};
 
 use crate::login::check_host;
-use crate::reviews::{Checks, Data, GqlReviews, Nodes, REVIEW_FIELDS, Review, graphql_args};
+use crate::reviews::{Data, GqlReviews, Nodes, REVIEW_FIELDS, graphql_args};
+use kopling_hosts::HostKind;
 
 /// The most repos listed per host.
 pub const MAX_REPOS: usize = 100;
@@ -19,109 +20,10 @@ pub const MAX_PULL_REQUESTS: usize = 100;
 /// A big repo takes a while to clone.
 const CLONE_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// A repo the user owns, or works on with others.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HomeRepo {
-    /// Like `github.com`.
-    pub host: String,
-    /// Like `owner/repo`.
-    pub repo: String,
-    pub description: Option<String>,
-    pub private: bool,
-    pub fork: bool,
-    /// When it was last pushed to, like `2026-10-24T09:30:00Z`.
-    pub pushed_at: Option<String>,
-    pub url: String,
-    /// Its copy on this computer, if one is known.
-    pub local: Option<PathBuf>,
-}
-
-/// An open pull request somewhere on a host.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HomePullRequest {
-    pub host: String,
-    /// Like `owner/repo`.
-    pub repo: String,
-    pub number: u64,
-    pub title: String,
-    pub author: String,
-    /// The author is an app, like Dependabot. Search finds its pull
-    /// requests as `author:app/dependabot`.
-    pub bot: bool,
-    pub draft: bool,
-    /// The branch with the changes. Empty when GitHub didn't say.
-    pub head: String,
-    pub url: String,
-    /// When it was opened, like `2026-10-24T09:30:00Z`. Empty when
-    /// GitHub didn't say.
-    pub created_at: String,
-    /// When it last changed, like `2026-10-24T09:30:00Z`.
-    pub updated_at: String,
-    pub reviews: Vec<Review>,
-    /// How the CI checks on its newest commit stand.
-    pub checks: Checks,
-    /// Its repo's copy on this computer, if one is known.
-    pub local: Option<PathBuf>,
-}
-
-/// The user's open pull requests, in two groups.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct MyPullRequests {
-    /// Someone asked the user to review these.
-    pub review_requested: Vec<HomePullRequest>,
-    /// The user opened these.
-    pub authored: Vec<HomePullRequest>,
-    /// Everyone with pull requests waiting for the user's review, most
-    /// first, whatever the author filters say: to pick from.
-    pub authors: Vec<PullRequestAuthor>,
-}
-
-/// Someone with pull requests waiting for the user's review.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct PullRequestAuthor {
-    /// As the filters take it: `app/dependabot` for a bot.
-    pub login: String,
-    /// How many are waiting.
-    pub count: usize,
-}
-
-/// Adds the authors of `prs` to `into`, one each (logins ignore case),
-/// then puts the ones with most first.
-pub fn count_authors(into: &mut Vec<PullRequestAuthor>, prs: &[HomePullRequest]) {
-    for pr in prs.iter().filter(|pr| !pr.author.is_empty()) {
-        let login = if pr.bot {
-            format!("app/{}", pr.author)
-        } else {
-            pr.author.clone()
-        };
-        match into
-            .iter_mut()
-            .find(|a| a.login.eq_ignore_ascii_case(&login))
-        {
-            Some(a) => a.count += 1,
-            None => into.push(PullRequestAuthor { login, count: 1 }),
-        }
-    }
-    into.sort_by(|a, b| {
-        b.count
-            .cmp(&a.count)
-            .then_with(|| a.login.to_lowercase().cmp(&b.login.to_lowercase()))
-    });
-}
-
-/// Adds `more` to `into`, as [`count_authors`] does: across hosts.
-pub fn add_authors(into: &mut Vec<PullRequestAuthor>, more: Vec<PullRequestAuthor>) {
-    for m in more {
-        match into
-            .iter_mut()
-            .find(|a| a.login.eq_ignore_ascii_case(&m.login))
-        {
-            Some(a) => a.count += m.count,
-            None => into.push(m),
-        }
-    }
-    count_authors(into, &[]);
-}
+// The home screen's types are shared with other code hosts.
+pub use kopling_hosts::home::{
+    HomePullRequest, HomeRepo, MyPullRequests, PullRequestAuthor, add_authors, count_authors,
+};
 
 #[derive(Deserialize)]
 struct ApiRepo {
@@ -187,6 +89,7 @@ fn parse_repos(host: &str, json: &str) -> Result<Vec<HomeRepo>> {
     Ok(list
         .into_iter()
         .map(|r| HomeRepo {
+            kind: HostKind::GitHub,
             host: host.to_string(),
             repo: r.full_name,
             description: r.description.filter(|d| !d.trim().is_empty()),
@@ -343,6 +246,7 @@ fn parse_pull_requests(host: &str, json: &str) -> Result<Vec<HomePullRequest>> {
         .nodes
         .into_iter()
         .map(|pr| HomePullRequest {
+            kind: HostKind::GitHub,
             host: host.to_string(),
             repo: pr.repository.name_with_owner,
             number: pr.number,
@@ -412,7 +316,10 @@ fn gh(host: &str, args: &[&str]) -> Result<String> {
         .env("GH_PROMPT_DISABLED", "1")
         .env("NO_COLOR", "1")
         .env("GH_HOST", host);
-    crate::pulls::logged(args, run(command, &std::env::temp_dir(), args, NETWORK_TIMEOUT))
+    crate::pulls::logged(
+        args,
+        run(command, &std::env::temp_dir(), args, NETWORK_TIMEOUT),
+    )
 }
 
 #[cfg(test)]
@@ -510,6 +417,7 @@ mod tests {
     #[test]
     fn counts_authors_most_first() {
         let pr = |author: &str, bot: bool| HomePullRequest {
+            kind: HostKind::GitHub,
             host: "github.com".into(),
             repo: "me/app".into(),
             number: 1,
@@ -522,7 +430,7 @@ mod tests {
             created_at: String::new(),
             updated_at: String::new(),
             reviews: Vec::new(),
-            checks: Checks::None,
+            checks: kopling_hosts::Checks::None,
             local: None,
         };
         let mut authors = Vec::new();

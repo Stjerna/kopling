@@ -119,11 +119,21 @@ pub fn checks_dot(
 
 /// The menu a right-click on a pull request opens: open it or its
 /// checks on GitHub, copy its link or its branch name.
-pub fn pr_menu(menu: PopupMenu, url: &str, head: &str, checks: Checks) -> PopupMenu {
-    let menu = menu.link("Open on GitHub", url.to_string());
+pub fn pr_menu(
+    menu: PopupMenu,
+    host: crate::hosts::HostKind,
+    url: &str,
+    head: &str,
+    checks: Checks,
+) -> PopupMenu {
+    let menu = menu.link(format!("Open on {}", host.name()), url.to_string());
+    let checks_page = match host {
+        crate::hosts::HostKind::GitHub => format!("{url}/checks"),
+        crate::hosts::HostKind::GitLab => format!("{url}/pipelines"),
+    };
     let menu = match checks {
         Checks::None => menu,
-        _ => menu.link("Open checks", format!("{url}/checks")),
+        _ => menu.link("Open checks", checks_page),
     };
     let link = url.to_string();
     let menu = menu

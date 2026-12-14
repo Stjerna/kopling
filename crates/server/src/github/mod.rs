@@ -7,8 +7,6 @@ use std::sync::Mutex;
 use anyhow::{Result, bail};
 use kopling_github::login::Login;
 
-pub(crate) mod clones;
-
 #[derive(Default)]
 pub(crate) struct GitHubState {
     /// The `gh auth login` the user started, while it runs.

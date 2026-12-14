@@ -5,8 +5,10 @@
 //! - `dialog.rs`: the dialog: sections on the left, the picked one on the
 //!   right.
 //! - `plain.rs`: plain settings like the port: General, Language servers,
-//!   and the clone folder under GitHub.
-//! - `github.rs`: who is logged in to GitHub, and pull request worktrees.
+//!   and the clone folder under Accounts.
+//! - `github.rs`: the Accounts section: who is logged in to
+//!   GitHub, change request worktrees, and the clone folder.
+//! - `gitlab.rs`: its GitLab part: who is logged in, and logging in.
 //! - `themes::panel`: the Theme section.
 //!
 //! **A section of your own** (Prompts, Keyboard shortcuts, What's
@@ -23,6 +25,7 @@ pub mod agents;
 pub mod data;
 pub mod dialog;
 pub mod github;
+pub mod gitlab;
 pub mod look;
 pub mod plain;
 pub mod whats_new;
@@ -48,84 +51,92 @@ pub enum Section {
     Prompts,
     Theme,
     Canvas,
-    GitHub,
+    /// Accounts: GitHub and GitLab logins, worktrees, the clone folder.
+    Accounts,
     Shortcuts,
     WhatsNew,
     Tutorial,
     About,
 }
 
-/// Each section: its name, its hint, and the build's module it needs.
-pub const SECTIONS: &[(Section, &str, &str, Option<&str>)] = &[
+/// Each section: its name, its hint, and the build's modules it needs,
+/// any one of them. None listed: always there.
+pub const SECTIONS: &[(Section, &str, &str, &[&str])] = &[
     (
         Section::General,
         "General",
         "Port, stopping when idle, updates",
-        None,
+        &[],
     ),
     (
         Section::Notifications,
         "Notifications",
         "What your system tells you, with no tab open",
-        None,
+        &[],
     ),
     (
         Section::Lsp,
         "Language servers",
         "Links found by language servers",
-        None,
+        &[],
     ),
-    (Section::Editor, "Editor", "Where files open", None),
+    (Section::Editor, "Editor", "Where files open", &[]),
     (
         Section::Agents,
         "Agents",
         "Which agents tell kopling when work is ready",
-        None,
+        &[],
     ),
     (
         Section::Prompts,
         "Prompts",
         "What kopling sends to your agent",
-        None,
+        &[],
     ),
-    (Section::Theme, "Theme", "Colors of the page", None),
+    (Section::Theme, "Theme", "Colors of the page", &[]),
     (
         Section::Canvas,
         "Canvas",
         "How the canvas draws dependencies",
-        None,
+        &[],
     ),
     (
-        Section::GitHub,
-        "GitHub",
-        "Your login, pull request worktrees, and where repos are cloned",
-        Some("github"),
+        Section::Accounts,
+        "Accounts",
+        "GitHub and GitLab logins, worktrees, and where repos are cloned",
+        &["github", "gitlab"],
     ),
     (
         Section::Shortcuts,
         "Keyboard shortcuts",
         "Every key kopling takes. Or press ?",
-        None,
+        &[],
     ),
     (
         Section::WhatsNew,
         "What's new",
         "The changes in each release",
-        None,
+        &[],
     ),
     (
         Section::Tutorial,
         "Tutorial",
         "A guided tour on a demo project",
-        None,
+        &[],
     ),
     (
         Section::About,
         "About",
         "Version, updates, and reporting a bug",
-        None,
+        &[],
     ),
 ];
+
+/// Whether a section that needs one of `needs` is in a build with
+/// `features`. One that needs none always is.
+pub fn built_in(needs: &[&str], features: &[String]) -> bool {
+    needs.is_empty() || needs.iter().any(|f| features.iter().any(|g| g == f))
+}
 
 impl Section {
     pub fn name(self) -> &'static str {
@@ -146,7 +157,7 @@ impl Section {
             Section::Prompts => "prompts",
             Section::Theme => "theme",
             Section::Canvas => "canvas",
-            Section::GitHub => "github",
+            Section::Accounts => "accounts",
             Section::Shortcuts => "shortcuts",
             Section::WhatsNew => "whats_new",
             Section::Tutorial => "tutorial",
@@ -214,7 +225,7 @@ pub fn slot(section: Section) -> Option<MakeView> {
         Section::Theme => Some(crate::themes::panel::view),
         // Dependency flow: when the canvas draws moving dots.
         Section::Canvas => None,
-        Section::GitHub => Some(github::view),
+        Section::Accounts => Some(github::view),
         Section::Shortcuts => Some(crate::shortcuts::panel::view),
         Section::WhatsNew => Some(whats_new::view),
         Section::Tutorial => Some(crate::tutorial::panel::view),
@@ -399,4 +410,24 @@ fn load_auto_zoom(server: &Server, cx: &mut App) {
         cx.update(|cx| cx.set_global(AutoZoom(on)));
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SECTIONS, Section, built_in};
+
+    fn needs(section: Section) -> &'static [&'static str] {
+        SECTIONS.iter().find(|(s, ..)| *s == section).unwrap().3
+    }
+
+    #[test]
+    fn accounts_shows_with_either_host() {
+        let accounts = needs(Section::Accounts);
+        let has = |f: &[&str]| f.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(built_in(accounts, &has(&["github", "gitlab"])));
+        assert!(built_in(accounts, &has(&["github"])));
+        assert!(built_in(accounts, &has(&["gitlab"])));
+        assert!(!built_in(accounts, &has(&[])));
+        assert!(built_in(needs(Section::General), &has(&[])));
+    }
 }

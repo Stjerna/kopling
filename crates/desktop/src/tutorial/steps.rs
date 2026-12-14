@@ -229,7 +229,7 @@ pub fn part1() -> Vec<Step> {
         step(
             T::Spot("menu"),
             "Settings",
-            "Settings, in the ☰ menu, picks your editor and theme, sets up your coding agents, logs in to GitHub, and lists every shortcut. Press ? to open it at the shortcuts.",
+            "Settings, in the ☰ menu, picks your editor and theme, sets up your coding agents, logs in to GitHub and GitLab, and lists every shortcut. Press ? to open it at the shortcuts.",
             S::Canvas,
         ),
         step(
@@ -267,7 +267,7 @@ pub fn part1() -> Vec<Step> {
             ..step(
                 T::Spot("menu"),
                 "GitHub",
-                "Connect to GitHub in Settings, in the ☰ menu, to open pull requests, review them, and comment on their lines.",
+                "Connect to GitHub or GitLab in Settings, in the ☰ menu, to open pull requests and merge requests, review them, and comment on their lines.",
                 S::CloseFile,
             )
         },

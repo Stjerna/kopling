@@ -36,7 +36,7 @@ pub(crate) enum Kind {
     Ready,
     Reply,
     Summary,
-    #[cfg_attr(not(feature = "github"), allow(dead_code))]
+    #[cfg_attr(not(any(feature = "github", feature = "gitlab")), allow(dead_code))]
     ReviewRequest,
 }
 
@@ -159,10 +159,10 @@ pub(crate) struct Seen {
     resolved: HashSet<u64>,
     /// Summaries by repo, range, HEAD and when they were written.
     summaries: HashSet<SummaryKey>,
-    /// Pull requests waiting for your review, by URL. `None` until the
-    /// first check works.
-    #[cfg(feature = "github")]
-    review_requests: Option<HashSet<String>>,
+    /// Change requests waiting for your review, by URL, on each code
+    /// host. A host is missing until its first check works.
+    #[cfg(any(feature = "github", feature = "gitlab"))]
+    review_requests: std::collections::HashMap<kopling_hosts::HostKind, HashSet<String>>,
 }
 
 type SummaryKey = (PathBuf, String, Option<String>, String);
@@ -183,8 +183,8 @@ impl Seen {
             comment: 0,
             resolved: HashSet::new(),
             summaries: HashSet::new(),
-            #[cfg(feature = "github")]
-            review_requests: None,
+            #[cfg(any(feature = "github", feature = "gitlab"))]
+            review_requests: Default::default(),
         };
         seen.comments(threads, &mut HashSet::new());
         seen.summaries(summaries);
@@ -311,26 +311,28 @@ impl Seen {
         notices
     }
 
-    /// What's new in the pull requests waiting for your review, one
-    /// notification each. The first list only says what's there.
-    /// Clicking one opens the pull request in the desktop app.
-    #[cfg(feature = "github")]
+    /// What's new in the change requests waiting for your review on code
+    /// host `host`, one notification each. The first list from a host
+    /// only says what's there. Clicking one opens it in the desktop app.
+    #[cfg(any(feature = "github", feature = "gitlab"))]
     pub(crate) fn review_requests(
         &mut self,
-        prs: &[kopling_github::home::HomePullRequest],
+        host: kopling_hosts::HostKind,
+        prs: &[kopling_hosts::home::HomePullRequest],
     ) -> Vec<Notice> {
         let now: HashSet<String> = prs.iter().map(|pr| pr.url.clone()).collect();
-        let Some(before) = self.review_requests.replace(now) else {
+        let Some(before) = self.review_requests.insert(host, now) else {
             return Vec::new();
         };
         prs.iter()
             .filter(|pr| !before.contains(&pr.url))
             .map(|pr| Notice {
                 kind: Kind::ReviewRequest,
-                title: format!("Review asked: #{} {}", pr.number, pr.title),
+                title: format!("Review asked: {} {}", pr.kind.mark(pr.number), pr.title),
                 body: format!("{} by {}", pr.repo, pr.author),
                 repos: pr.local.clone().into_iter().collect(),
                 pull: Some(crate::desktop::Pull {
+                    kind: pr.kind,
                     host: pr.host.clone(),
                     repo: pr.repo.clone(),
                     number: pr.number,
@@ -410,7 +412,7 @@ pub(crate) async fn run(state: Arc<AppState>, show: Arc<dyn Show>) {
         return;
     };
     let seen = Arc::new(Mutex::new(seen));
-    #[cfg(feature = "github")]
+    #[cfg(any(feature = "github", feature = "gitlab"))]
     tokio::spawn(review_requests(state.clone(), seen.clone(), show.clone()));
     let mut shutdown = state.shutdown.clone();
     loop {
@@ -488,7 +490,7 @@ pub(crate) const REVIEW_MINUTES: u64 = 5;
 
 /// How often to ask GitHub for review requests. 0 can't be set; it would
 /// ask without a pause.
-#[cfg_attr(not(feature = "github"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "github", feature = "gitlab")), allow(dead_code))]
 fn review_interval(setting: Option<&Notifications>) -> Duration {
     let minutes = match setting {
         Some(Notifications::Each(each)) => each.review_request_minutes,
@@ -497,9 +499,10 @@ fn review_interval(setting: Option<&Notifications>) -> Duration {
     Duration::from_secs(60 * minutes.filter(|m| *m > 0).unwrap_or(REVIEW_MINUTES))
 }
 
-/// Asks GitHub for the pull requests waiting for your review, now and
-/// then, until the server stops. Quiet when `gh` is missing or logged out.
-#[cfg(feature = "github")]
+/// Asks each code host for the change requests waiting for your review,
+/// now and then, until the server stops. Quiet for a host whose CLI is
+/// missing or logged out.
+#[cfg(any(feature = "github", feature = "gitlab"))]
 async fn review_requests(state: Arc<AppState>, seen: Arc<Mutex<Seen>>, show: Arc<dyn Show>) {
     let mut shutdown = state.shutdown.clone();
     // A changed interval counts at once, not after the old one ran out.
@@ -531,12 +534,14 @@ async fn review_requests(state: Arc<AppState>, seen: Arc<Mutex<Seen>>, show: Arc
             let seen = seen.clone();
             let show = show.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                let Ok(prs) = crate::api::review_requested() else {
-                    return;
-                };
-                let notices = lock(&seen).review_requests(&prs);
-                for notice in notices {
-                    send(&*show, notice);
+                for (host, prs) in crate::api::review_requested() {
+                    let Ok(prs) = prs else {
+                        continue;
+                    };
+                    let notices = lock(&seen).review_requests(host, &prs);
+                    for notice in notices {
+                        send(&*show, notice);
+                    }
                 }
             })
             .await;
@@ -843,12 +848,20 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "github")]
-    #[test]
-    fn a_new_review_request_notifies_after_the_first_look() {
-        use kopling_github::home::HomePullRequest;
-        let pr = |number: u64| HomePullRequest {
-            host: "github.com".into(),
+    #[cfg(any(feature = "github", feature = "gitlab"))]
+    fn request(kind: kopling_hosts::HostKind, number: u64) -> kopling_hosts::home::HomePullRequest {
+        let url = match kind {
+            kopling_hosts::HostKind::GitHub => format!("https://github.com/me/app/pull/{number}"),
+            kopling_hosts::HostKind::GitLab => {
+                format!("https://gitlab.com/me/app/-/merge_requests/{number}")
+            }
+        };
+        kopling_hosts::home::HomePullRequest {
+            kind,
+            host: match kind {
+                kopling_hosts::HostKind::GitHub => "github.com".into(),
+                kopling_hosts::HostKind::GitLab => "gitlab.com".into(),
+            },
             repo: "me/app".into(),
             number,
             title: "Fix the thing".into(),
@@ -856,17 +869,24 @@ mod tests {
             bot: false,
             draft: false,
             head: String::new(),
-            url: format!("https://github.com/me/app/pull/{number}"),
+            url,
             created_at: String::new(),
             updated_at: String::new(),
             reviews: Vec::new(),
-            checks: kopling_github::reviews::Checks::None,
+            checks: kopling_hosts::Checks::None,
             local: None,
-        };
+        }
+    }
+
+    #[cfg(any(feature = "github", feature = "gitlab"))]
+    #[test]
+    fn a_new_review_request_notifies_after_the_first_look() {
+        use kopling_hosts::HostKind::GitHub;
+        let pr = |n| request(GitHub, n);
         let mut seen = seen(&[], &[]);
-        assert!(seen.review_requests(&[pr(1)]).is_empty());
-        assert!(seen.review_requests(&[pr(1)]).is_empty());
-        let notice = one(seen.review_requests(&[pr(1), pr(42)]));
+        assert!(seen.review_requests(GitHub, &[pr(1)]).is_empty());
+        assert!(seen.review_requests(GitHub, &[pr(1)]).is_empty());
+        let notice = one(seen.review_requests(GitHub, &[pr(1), pr(42)]));
         assert_eq!(notice.kind, Kind::ReviewRequest);
         assert_eq!(notice.title, "Review asked: #42 Fix the thing");
         assert_eq!(notice.body, "me/app by sam");
@@ -876,6 +896,7 @@ mod tests {
         assert_eq!(
             notice.pull,
             Some(crate::desktop::Pull {
+                kind: GitHub,
                 host: "github.com".into(),
                 repo: "me/app".into(),
                 number: 42,
@@ -883,10 +904,33 @@ mod tests {
         );
         let mut cloned = pr(43);
         cloned.local = Some(PathBuf::from(REPO));
-        let notice = one(seen.review_requests(&[pr(1), pr(42), cloned]));
-        assert_eq!(notice.repos, [PathBuf::from("/home/me/app")]);
+        let notice = one(seen.review_requests(GitHub, &[pr(1), pr(42), cloned]));
         assert_eq!(notice.repos, [PathBuf::from(REPO)]);
         assert_eq!(notice.pull.map(|p| p.number), Some(43));
+    }
+
+    #[cfg(any(feature = "github", feature = "gitlab"))]
+    #[test]
+    fn each_host_has_its_own_first_look() {
+        use kopling_hosts::HostKind::{GitHub, GitLab};
+        let mut seen = seen(&[], &[]);
+        assert!(
+            seen.review_requests(GitHub, &[request(GitHub, 1)])
+                .is_empty()
+        );
+        // GitLab's first list only says what's there, too.
+        assert!(
+            seen.review_requests(GitLab, &[request(GitLab, 7)])
+                .is_empty()
+        );
+        let notice = one(seen.review_requests(GitLab, &[request(GitLab, 7), request(GitLab, 8)]));
+        assert_eq!(notice.title, "Review asked: !8 Fix the thing");
+        assert_eq!(notice.pull.map(|p| p.kind), Some(GitLab));
+        // GitHub's list stays as it was: GitLab's doesn't touch it.
+        assert!(
+            seen.review_requests(GitHub, &[request(GitHub, 1)])
+                .is_empty()
+        );
     }
 
     #[test]

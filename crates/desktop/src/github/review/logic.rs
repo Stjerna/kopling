@@ -8,6 +8,7 @@ use super::super::logic::host_of;
 use crate::comments::data::{Comment, Place, Reaction, ReactionKind};
 use crate::comments::place::{PanelThread, threads};
 use crate::graph::DiffRange;
+use crate::hosts::HostKind;
 
 /// How often the Review button asks GitHub for new reviews, in seconds.
 pub const REVIEWS_REFRESH_SECS: u64 = 120;
@@ -20,6 +21,8 @@ pub struct Target {
     pub index: usize,
     /// The repo, as the tab opened it.
     pub repo: String,
+    /// The code host it's on.
+    pub host: HostKind,
     pub number: u64,
     /// The repo's folder name, like `app`.
     pub name: String,
@@ -45,12 +48,12 @@ pub struct RepoOn<'a> {
     pub web_url: Option<&'a str>,
 }
 
-/// The pull requests on the canvas that can be reviewed. `login` gives
-/// who is logged in on a host, if anyone. `colors` is how many repo
+/// The change requests on the canvas that can be reviewed. `login` gives
+/// who is logged in on a code host's server, like `github.com`, if anyone. `colors` is how many repo
 /// colors there are.
 pub fn targets(
     repos: &[RepoOn],
-    login: impl Fn(&str) -> Option<String>,
+    login: impl Fn(HostKind, &str) -> Option<String>,
     colors: usize,
 ) -> Vec<Target> {
     let several = repos.len() > 1;
@@ -58,11 +61,12 @@ pub fn targets(
         .iter()
         .enumerate()
         .filter_map(|(i, r)| {
-            let number = r.range?.pr_number()?;
-            let viewer = login(host_of(r.web_url?)?)?;
+            let (host, number) = r.range?.change_request()?;
+            let viewer = login(host, host_of(r.web_url?)?)?;
             Some(Target {
                 index: i,
                 repo: r.repo.to_string(),
+                host,
                 number,
                 name: r.name.to_string(),
                 color: several.then_some(i % colors.max(1)),
@@ -158,7 +162,7 @@ pub fn panel_threads<'a>(
             threads(comments)
                 .into_iter()
                 .map(move |thread| PanelThread {
-                    place: Place::GitHub.name(),
+                    place: Place::Host(t.host).name(),
                     repo: t.repo.clone(),
                     resolved: thread[0].resolved,
                     comments: thread.into_iter().cloned().collect(),
@@ -180,14 +184,28 @@ pub struct Button {
 }
 
 /// The review dialog's buttons, in order: Comment, Request changes,
-/// Approve. `empty` says no comment is written; `sending` is the one
-/// being sent.
-pub fn buttons(info: &ReviewInfo, empty: bool, sending: Option<ReviewVerdict>) -> [Button; 3] {
+/// Approve. GitLab has no Request changes. `empty` says no comment is
+/// written; `sending` is the one being sent.
+pub fn buttons(
+    host: HostKind,
+    info: &ReviewInfo,
+    empty: bool,
+    sending: Option<ReviewVerdict>,
+) -> Vec<Button> {
     let busy = sending.is_some();
-    let why = (info.state != "OPEN")
-        .then(|| format!("#{} is {}", info.number, info.state.to_lowercase()));
-    let own = mine(info)
-        .then(|| "GitHub does not let you approve or block your own pull request".to_string());
+    let why = (info.state != "OPEN").then(|| {
+        format!(
+            "{} is {}",
+            host.mark(info.number),
+            info.state.to_lowercase()
+        )
+    });
+    let own = mine(info).then(|| match host {
+        HostKind::GitHub => {
+            "GitHub does not let you approve or block your own pull request".to_string()
+        }
+        HostKind::GitLab => "You can't approve your own merge request".to_string(),
+    });
     let button = |verdict,
                   label,
                   sending_label,
@@ -206,7 +224,7 @@ pub fn buttons(info: &ReviewInfo, empty: bool, sending: Option<ReviewVerdict>) -
             title: off.unwrap_or_else(|| title.to_string()),
         }
     };
-    [
+    let all = [
         button(
             ReviewVerdict::Comment,
             "Comment",
@@ -231,7 +249,10 @@ pub fn buttons(info: &ReviewInfo, empty: bool, sending: Option<ReviewVerdict>) -
             None,
             "Approve the commits you have seen",
         ),
-    ]
+    ];
+    all.into_iter()
+        .filter(|b| host == HostKind::GitHub || b.verdict != ReviewVerdict::RequestChanges)
+        .collect()
 }
 
 /// The pull request is the viewer's own: they can only comment.
@@ -240,10 +261,11 @@ pub fn mine(info: &ReviewInfo) -> bool {
 }
 
 /// What the review dialog warns of: it is closed, or new commits came.
-pub fn warning(info: &ReviewInfo) -> Option<String> {
+pub fn warning(host: HostKind, info: &ReviewInfo) -> Option<String> {
     if info.state != "OPEN" {
         return Some(format!(
-            "This pull request is {}.",
+            "This {} is {}.",
+            host.request(),
             info.state.to_lowercase()
         ));
     }
@@ -277,7 +299,7 @@ pub fn filter_pulls<'a>(list: &'a [RepoPull], query: &str) -> Vec<&'a RepoPull> 
     list.iter()
         .filter(|pr| {
             let text = format!(
-                "#{} {} {} {} {}",
+                "#{0} !{0} {1} {2} {3} {4}",
                 pr.number, pr.title, pr.author, pr.head, pr.base
             )
             .to_lowercase();
@@ -309,7 +331,7 @@ mod tests {
             reactions,
             scope: Default::default(),
             sent_to: None,
-            place: Place::GitHub,
+            place: Place::Host(HostKind::GitHub),
         }
     }
 
@@ -390,7 +412,7 @@ mod tests {
                 web_url: Some("https://github.com/me/c"),
             },
         ];
-        let login = |host: &str| (host == "ghe.example.com").then(|| "me".to_string());
+        let login = |_: HostKind, host: &str| (host == "ghe.example.com").then(|| "me".to_string());
         let got = targets(&repos, login, 6);
         assert_eq!(got.len(), 1);
         assert_eq!(
@@ -398,7 +420,7 @@ mod tests {
             (0, 7, Some(0), "/a#7".to_string())
         );
         // One repo has no color.
-        let one = targets(&repos[..1], |_| Some("me".into()), 6);
+        let one = targets(&repos[..1], |_, _| Some("me".into()), 6);
         assert_eq!(one[0].color, None);
         assert_eq!(one[0].viewer, "me");
     }
@@ -426,7 +448,7 @@ mod tests {
                 range: Some(&pr(7)),
                 web_url: Some("https://github.com/me/a"),
             }],
-            |_| Some("me".into()),
+            |_, _| Some("me".into()),
             6,
         );
         let mut root = comment(1, vec![]);
@@ -467,25 +489,28 @@ mod tests {
         }
     }
 
-    fn ons(b: &[Button; 3]) -> [bool; 3] {
-        [b[0].on, b[1].on, b[2].on]
+    fn ons(b: &[Button]) -> Vec<bool> {
+        b.iter().map(|b| b.on).collect()
     }
 
     #[test]
     fn approve_needs_no_comment_but_the_others_do() {
         let i = info("OPEN", "me", true);
-        let empty = buttons(&i, true, None);
+        let empty = buttons(HostKind::GitHub, &i, true, None);
         assert_eq!(ons(&empty), [false, false, true]);
         assert_eq!(empty[0].title, "Write a comment first");
         assert_eq!(empty[1].title, "Say what should change first");
-        assert_eq!(ons(&buttons(&i, false, None)), [true, true, true]);
+        assert_eq!(
+            ons(&buttons(HostKind::GitHub, &i, false, None)),
+            [true, true, true]
+        );
     }
 
     #[test]
     fn your_own_pull_request_takes_only_comments() {
         let i = info("OPEN", "ann", true);
         assert!(mine(&i));
-        let b = buttons(&i, false, None);
+        let b = buttons(HostKind::GitHub, &i, false, None);
         assert_eq!(ons(&b), [true, false, false]);
         assert_eq!(
             b[2].title,
@@ -496,26 +521,50 @@ mod tests {
     #[test]
     fn a_closed_pull_request_takes_no_review() {
         let i = info("MERGED", "me", true);
-        let b = buttons(&i, false, None);
+        let b = buttons(HostKind::GitHub, &i, false, None);
         assert_eq!(ons(&b), [false, false, false]);
         assert_eq!(b[0].title, "#7 is merged");
-        assert_eq!(warning(&i).as_deref(), Some("This pull request is merged."));
+        assert_eq!(
+            warning(HostKind::GitHub, &i).as_deref(),
+            Some("This pull request is merged.")
+        );
         assert_eq!(state_mark(&i).unwrap().0, "merged");
     }
 
     #[test]
     fn sending_turns_every_button_off_and_says_so() {
         let i = info("OPEN", "me", true);
-        let b = buttons(&i, false, Some(ReviewVerdict::Approve));
+        let b = buttons(HostKind::GitHub, &i, false, Some(ReviewVerdict::Approve));
         assert_eq!(ons(&b), [false, false, false]);
         assert_eq!(b[2].label, "Approving…");
         assert_eq!(b[0].label, "Comment");
     }
 
     #[test]
+    fn gitlab_has_no_request_changes() {
+        let i = info("OPEN", "me", true);
+        let b = buttons(HostKind::GitLab, &i, false, None);
+        let verdicts: Vec<_> = b.iter().map(|b| b.verdict).collect();
+        assert_eq!(verdicts, [ReviewVerdict::Comment, ReviewVerdict::Approve]);
+        let merged = info("MERGED", "me", true);
+        assert_eq!(
+            warning(HostKind::GitLab, &merged).as_deref(),
+            Some("This merge request is merged.")
+        );
+        assert_eq!(
+            buttons(HostKind::GitLab, &merged, false, None)[0].title,
+            "!7 is merged"
+        );
+    }
+
+    #[test]
     fn new_commits_warn_and_mark() {
         let i = info("OPEN", "me", false);
-        assert!(warning(&i).unwrap().starts_with("New commits were pushed"));
+        assert!(
+            warning(HostKind::GitHub, &i)
+                .unwrap()
+                .starts_with("New commits were pushed")
+        );
         assert_eq!(state_mark(&i).unwrap().0, "new commits");
         assert_eq!(state_mark(&info("OPEN", "me", true)), None);
     }

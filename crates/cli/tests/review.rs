@@ -82,7 +82,7 @@ fn review_info_says_who_is_logged_in_and_if_it_is_up_to_date() {
     let fixture = Fixture::with(&[("a.txt", "one\n")]);
     let (server, _) = setup(&fixture, &head(&fixture));
     let path = format!(
-        "/api/github/pull-request-review-info?{}&number=7",
+        "/api/host/review-info?{}&number=7",
         repo_query(fixture.root())
     );
     let info = server.get(&path).json();
@@ -102,7 +102,7 @@ fn review_info_says_who_is_logged_in_and_if_it_is_up_to_date() {
     let fixture = Fixture::with(&[("a.txt", "one\n")]);
     let (server, _) = setup(&fixture, "0000000000000000000000000000000000000000");
     let path = format!(
-        "/api/github/pull-request-review-info?{}&number=7",
+        "/api/host/review-info?{}&number=7",
         repo_query(fixture.root())
     );
     assert_eq!(server.get(&path).json()["up_to_date"], false);
@@ -112,10 +112,7 @@ fn review_info_says_who_is_logged_in_and_if_it_is_up_to_date() {
 fn an_approval_covers_the_downloaded_commit() {
     let fixture = Fixture::with(&[("a.txt", "one\n")]);
     let (server, log) = setup(&fixture, &head(&fixture));
-    let path = format!(
-        "/api/github/review-pull-request?{}",
-        repo_query(fixture.root())
-    );
+    let path = format!("/api/host/review?{}", repo_query(fixture.root()));
 
     let done = server
         .post(&path, r#"{"number":7,"verdict":"approve"}"#)
@@ -140,10 +137,7 @@ fn an_approval_covers_the_downloaded_commit() {
 fn asking_for_changes_sends_the_comment_as_it_is() {
     let fixture = Fixture::with(&[("a.txt", "one\n")]);
     let (server, log) = setup(&fixture, &head(&fixture));
-    let path = format!(
-        "/api/github/review-pull-request?{}",
-        repo_query(fixture.root())
-    );
+    let path = format!("/api/host/review?{}", repo_query(fixture.root()));
 
     let done = server
         .post(
@@ -167,10 +161,7 @@ fn asking_for_changes_sends_the_comment_as_it_is() {
 fn asking_for_changes_needs_a_comment() {
     let fixture = Fixture::with(&[("a.txt", "one\n")]);
     let (server, log) = setup(&fixture, &head(&fixture));
-    let path = format!(
-        "/api/github/review-pull-request?{}",
-        repo_query(fixture.root())
-    );
+    let path = format!("/api/host/review?{}", repo_query(fixture.root()));
 
     for verdict in ["request_changes", "comment"] {
         let body = format!(r#"{{"number":7,"verdict":"{verdict}","body":"  "}}"#);
@@ -184,10 +175,7 @@ fn asking_for_changes_needs_a_comment() {
 fn a_pull_request_must_be_downloaded_before_a_review() {
     let fixture = Fixture::with(&[("a.txt", "one\n")]);
     let (server, log) = setup(&fixture, &head(&fixture));
-    let path = format!(
-        "/api/github/review-pull-request?{}",
-        repo_query(fixture.root())
-    );
+    let path = format!("/api/host/review?{}", repo_query(fixture.root()));
 
     let response = server.post(&path, r#"{"number":8,"verdict":"approve"}"#);
     assert_eq!(response.status, 409);
@@ -216,10 +204,7 @@ fn refreshing_a_pull_request_with_nothing_new_changes_nothing() {
     git(root, &["update-ref", "refs/kopling/pr/7", "HEAD"]);
     let server = fixture.serve(&[]);
 
-    let path = format!(
-        "/api/github/refresh-pull-request?{}",
-        repo_query(fixture.root())
-    );
+    let path = format!("/api/host/refresh?{}", repo_query(fixture.root()));
     assert!(server.post(&path, r#"{"number":7}"#).json().is_null());
 }
 
@@ -227,7 +212,7 @@ fn refreshing_a_pull_request_with_nothing_new_changes_nothing() {
 fn a_line_comment_goes_on_the_downloaded_commit() {
     let fixture = Fixture::with(&[("a.txt", "one\n")]);
     let (server, log) = setup(&fixture, &head(&fixture));
-    let path = format!("/api/github/comment-on-line?{}", repo_query(fixture.root()));
+    let path = format!("/api/host/comment-on-line?{}", repo_query(fixture.root()));
 
     let empty = server.post(
         &path,
@@ -265,10 +250,7 @@ fn a_line_comment_goes_on_the_downloaded_commit() {
 fn an_answer_goes_to_the_thread() {
     let fixture = Fixture::with(&[("a.txt", "one\n")]);
     let (server, log) = setup(&fixture, &head(&fixture));
-    let path = format!(
-        "/api/github/reply-to-comment?{}",
-        repo_query(fixture.root())
-    );
+    let path = format!("/api/host/reply-to-comment?{}", repo_query(fixture.root()));
 
     let empty = server.post(&path, r#"{"number":7,"to":1,"body":" "}"#);
     assert_eq!(empty.status, 409, "{}", empty.body);

@@ -69,7 +69,7 @@ fn repo_query(root: &Path) -> String {
 fn lists_the_open_pull_requests_with_their_reviews() {
     let fixture = Fixture::with(&[("a.txt", "one\n")]);
     let server = serve(&fixture);
-    let path = format!("/api/github/pull-requests?{}", repo_query(fixture.root()));
+    let path = format!("/api/host/change-requests?{}", repo_query(fixture.root()));
     let prs = server.get(&path).json();
     assert_eq!(
         prs,
@@ -120,10 +120,7 @@ fn opens_a_pull_request_without_its_base() {
     git(fixture.root(), &["branch", "-D", "fix"]);
 
     let server = serve(&fixture);
-    let path = format!(
-        "/api/github/open-pull-request?{}",
-        repo_query(fixture.root())
-    );
+    let path = format!("/api/host/open?{}", repo_query(fixture.root()));
     let range = server.post(&path, r#"{"number":7}"#).json();
     assert_eq!(range["kind"], "refs");
     assert_eq!(range["to"], "refs/kopling/pr/7");
@@ -165,10 +162,7 @@ fn checks_a_pull_request_out_in_a_worktree() {
     git(fixture.root(), &["branch", "-D", "fix"]);
 
     let server = serve(&fixture);
-    let path = format!(
-        "/api/github/pull-request-worktree?{}",
-        repo_query(fixture.root())
-    );
+    let path = format!("/api/host/worktree?{}", repo_query(fixture.root()));
     let got = server.post(&path, r#"{"number":7}"#).json();
     let folder = fixture
         .home
@@ -190,33 +184,27 @@ fn checks_a_pull_request_out_in_a_worktree() {
 
     // Settings lists it, and removes it: with changes made in it, only
     // when asked to.
-    let listed = server.get("/api/github/pr-worktrees").json();
+    let listed = server.get("/api/host/worktrees").json();
     assert_eq!(listed[0]["repo"], "owner/repo");
     assert_eq!(listed[0]["number"], 7);
     assert_eq!(listed[0]["dirty"], false);
     write(&folder, "b.txt", "edited\n");
-    assert_eq!(
-        server.get("/api/github/pr-worktrees").json()[0]["dirty"],
-        true
-    );
+    assert_eq!(server.get("/api/host/worktrees").json()[0]["dirty"], true);
     let remove = |force: bool| {
         let body = serde_json::json!({ "path": folder, "force": force }).to_string();
-        server.post("/api/github/pr-worktrees/remove", &body)
+        server.post("/api/host/worktrees/remove", &body)
     };
     assert_eq!(remove(false).status, 409);
     assert!(folder.exists());
     assert_eq!(remove(true).status, 200);
     assert!(!folder.exists());
     assert_eq!(
-        server.get("/api/github/pr-worktrees").json(),
+        server.get("/api/host/worktrees").json(),
         serde_json::json!([])
     );
 
     // Only kopling's own worktrees: not any folder.
     let body = serde_json::json!({ "path": fixture.root() }).to_string();
-    assert_eq!(
-        server.post("/api/github/pr-worktrees/remove", &body).status,
-        409
-    );
+    assert_eq!(server.post("/api/host/worktrees/remove", &body).status, 409);
     assert!(fixture.root().exists());
 }

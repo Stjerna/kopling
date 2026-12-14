@@ -228,7 +228,7 @@ fn thread_rows(laid: &mut Laid, i: usize, at: LineAt, ui: &Ui, widths: Widths, m
                 });
             }
             laid.texts.insert(c.id, lines);
-            if c.place == Place::GitHub {
+            if matches!(c.place, Place::Host(_)) {
                 laid.rows.push(CommentRow {
                     reply,
                     ..row(Part::Reactions, Some(j))
@@ -576,10 +576,10 @@ mod tests {
     #[test]
     fn comments_on_github_take_a_row_of_reactions() {
         let mut root = comment(1, 1, CommentSide::New, "a");
-        root.place = Place::GitHub;
+        root.place = Place::Host(crate::hosts::HostKind::GitHub);
         let mut answer = comment(2, 1, CommentSide::New, "b");
         answer.reply_to = Some(1);
-        answer.place = Place::GitHub;
+        answer.place = Place::Host(crate::hosts::HostKind::GitHub);
         let t = Thread {
             comments: vec![root, answer],
         };

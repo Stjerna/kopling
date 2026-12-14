@@ -1,5 +1,5 @@
 //! Plain settings in settings.json, like the port: General,
-//! Notifications, Language servers, the clone folder under GitHub, and
+//! Notifications, Language servers, the clone folder under Accounts, and
 //! your own agent commands under Agents.
 //! Each saves on its own, through `/api/settings`; **Reset to default**
 //! leaves it out of the file. A change to the file by hand shows at once.

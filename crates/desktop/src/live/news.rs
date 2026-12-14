@@ -169,7 +169,7 @@ pub fn affects(range: &DiffRange, before: &Print, after: &Print) -> bool {
 /// they happen. Uncommitted changes, and pull requests, which live mode
 /// downloads again when new commits are pushed (`github::review`).
 pub fn can_follow(range: &DiffRange) -> bool {
-    *range == DiffRange::Uncommitted || range.pr_number().is_some()
+    *range == DiffRange::Uncommitted || range.change_number().is_some()
 }
 
 /// The key a repo and range's History is kept under, so going back to a

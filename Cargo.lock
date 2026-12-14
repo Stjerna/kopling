@@ -879,7 +879,7 @@ dependencies = [
 
 [[package]]
 name = "kopling"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "kopling-agents"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "anyhow",
  "git2",
@@ -922,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "kopling-canvas"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "kopling-layout",
  "serde",
@@ -931,7 +931,7 @@ dependencies = [
 
 [[package]]
 name = "kopling-comments"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "anyhow",
  "globset",
@@ -944,11 +944,11 @@ dependencies = [
 
 [[package]]
 name = "kopling-dirs"
-version = "0.50.0"
+version = "0.51.0"
 
 [[package]]
 name = "kopling-fetch"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "anyhow",
  "flate2",
@@ -962,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "kopling-git"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "anyhow",
  "git2",
@@ -975,11 +975,12 @@ dependencies = [
 
 [[package]]
 name = "kopling-github"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "anyhow",
  "git2",
  "kopling-git",
+ "kopling-hosts",
  "kopling-log",
  "kopling-test-support",
  "serde",
@@ -988,8 +989,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "kopling-gitlab"
+version = "0.51.0"
+dependencies = [
+ "anyhow",
+ "git2",
+ "kopling-git",
+ "kopling-hosts",
+ "kopling-log",
+ "kopling-test-support",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "yaml-rust2",
+]
+
+[[package]]
 name = "kopling-graph"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "anyhow",
  "git2",
@@ -1006,8 +1023,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "kopling-hosts"
+version = "0.51.0"
+dependencies = [
+ "anyhow",
+ "git2",
+ "kopling-git",
+ "kopling-log",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "kopling-layout"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1015,7 +1045,7 @@ dependencies = [
 
 [[package]]
 name = "kopling-log"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "kopling-dirs",
  "tempfile",
@@ -1025,7 +1055,7 @@ dependencies = [
 
 [[package]]
 name = "kopling-lsp"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "anyhow",
  "flate2",
@@ -1042,7 +1072,7 @@ dependencies = [
 
 [[package]]
 name = "kopling-server"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1055,7 +1085,9 @@ dependencies = [
  "kopling-dirs",
  "kopling-git",
  "kopling-github",
+ "kopling-gitlab",
  "kopling-graph",
+ "kopling-hosts",
  "kopling-log",
  "kopling-lsp",
  "kopling-summary",
@@ -1071,7 +1103,7 @@ dependencies = [
 
 [[package]]
 name = "kopling-summary"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "anyhow",
  "git2",
@@ -1088,7 +1120,7 @@ dependencies = [
 
 [[package]]
 name = "kopling-syntax"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -1125,7 +1157,7 @@ dependencies = [
 
 [[package]]
 name = "kopling-test-support"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "git2",
 ]

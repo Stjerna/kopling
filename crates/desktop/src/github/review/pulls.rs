@@ -17,6 +17,7 @@ use super::super::{logic as home_logic, look};
 use super::logic;
 use crate::api;
 use crate::graph::DiffRange;
+use crate::hosts::HostKind;
 use crate::server::Server;
 use crate::theme::Palette;
 use crate::widgets::spot;
@@ -24,23 +25,24 @@ use crate::widgets::spot;
 /// Shows a downloaded pull request's range, and closes the drawer.
 pub type OnPick = Rc<dyn Fn(DiffRange, &mut Window, &mut App)>;
 
-/// Whether the tab shows for a repo whose remote's page is `web_url`:
-/// `gh` is logged in to its host.
-pub fn available(web_url: Option<&str>, cx: &App) -> bool {
-    let Some(host) = web_url.and_then(home_logic::host_of) else {
-        return false;
-    };
-    crate::github::hub(cx).is_some_and(|h| {
-        h.read(cx)
-            .status
-            .as_ref()
-            .is_some_and(|s| s.account_on(host).is_some())
-    })
+/// The code host whose change requests the tab shows, for a repo whose
+/// remote's page is `web_url`, with who is logged in there. `None` when
+/// its CLI isn't logged in to the repo's server: no tab then.
+pub fn available(web_url: Option<&str>, cx: &App) -> Option<(HostKind, String)> {
+    let server = web_url.and_then(home_logic::host_of)?;
+    let kind = crate::gitlab::kind_of(server, cx);
+    let viewer = match kind {
+        HostKind::GitHub => crate::github::hub(cx)?.read(cx).viewer_on(server),
+        HostKind::GitLab => crate::gitlab::viewer_on(server, cx),
+    }?;
+    Some((kind, viewer))
 }
 
 pub struct PullsTab {
     server: Server,
     repo: String,
+    /// The code host they are on.
+    host: HostKind,
     /// The pull request that shows now, if one does.
     current: Option<u64>,
     /// Who is logged in on the repo's host, to say "you".
@@ -60,16 +62,19 @@ pub struct PullsTab {
 }
 
 impl PullsTab {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         server: Server,
         repo: String,
+        host: HostKind,
         current: Option<u64>,
         viewer: Option<String>,
         on_pick: OnPick,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter pull requests"));
+        let placeholder = format!("Filter {}s", host.request());
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let sub = cx.subscribe_in(
             &filter,
             window,
@@ -83,7 +88,7 @@ impl PullsTab {
             },
         );
         let (s, r) = (server.clone(), repo.clone());
-        let work = cx.background_spawn(async move { api::github::repo_pull_requests(&s, &r) });
+        let work = cx.background_spawn(async move { api::host::change_requests(&s, &r) });
         cx.spawn(async move |this, cx| {
             let list = work.await.map_err(|e| format!("{e:#}"));
             let _ = this.update(cx, |this, cx| {
@@ -95,6 +100,7 @@ impl PullsTab {
         PullsTab {
             server,
             repo,
+            host,
             current,
             viewer,
             list: None,
@@ -173,15 +179,14 @@ impl PullsTab {
         self.open_error = None;
         let (server, repo) = (self.server.clone(), self.repo.clone());
         let number = pr.number;
-        let work =
-            cx.background_spawn(async move { api::github::open_repo_pull(&server, &repo, &pr) });
+        let work = cx.background_spawn(async move { api::host::open_listed(&server, &repo, &pr) });
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.opening = None;
                 match result {
                     Ok(range) => (this.on_pick.clone())(range, window, cx),
-                    Err(e) => this.open_error = Some(format!("#{number}: {e:#}")),
+                    Err(e) => this.open_error = Some(format!("{}: {e:#}", this.host.mark(number))),
                 }
                 cx.notify();
             });
@@ -202,6 +207,8 @@ impl PullsTab {
         let current = self.current == Some(pr.number);
         let lit = self.lit == Some(i);
         let busy = self.opening.is_some();
+        let host = self.host;
+        let mark = host.mark(pr.number);
         let when = crate::comments::time::parse(&pr.updated_at)
             .map(|t| crate::comments::time::ago(t, crate::comments::time::now()))
             .unwrap_or_default();
@@ -212,13 +219,12 @@ impl PullsTab {
                 .text_size(px(12.0))
                 .child(text.to_string())
         };
-        let number = pr.number;
         let line = div()
             .flex()
             .items_center()
             .gap_2()
             .min_w_0()
-            .child(code(&format!("#{}", pr.number)).text_color(pal.muted))
+            .child(code(&self.host.mark(pr.number)).text_color(pal.muted))
             .child(
                 div()
                     .flex_1()
@@ -283,13 +289,13 @@ impl PullsTab {
                 .child(line)
                 .child(meta)
                 .tooltip(move |window, cx| {
-                    Tooltip::new(format!("Show the changes in #{number}")).build(window, cx)
+                    Tooltip::new(format!("Show the changes in {mark}")).build(window, cx)
                 })
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.open(picked.clone(), window, cx)),
                 )
                 .context_menu(move |menu, _, _| {
-                    look::pr_menu(menu, &menu_url, &menu_head, menu_checks)
+                    look::pr_menu(menu, host, &menu_url, &menu_head, menu_checks)
                 }),
             format!("drawer-pr:{}", pr.number),
         )
@@ -303,7 +309,9 @@ impl Render for PullsTab {
 
         let note = |text: String| div().px_4().py_2().text_color(pal.muted).child(text);
         let list = match &self.list {
-            None => return div().child(note("Loading pull requests…".into())),
+            None => {
+                return div().child(note(format!("Loading {}s…", self.host.request())));
+            }
             Some(Err(e)) => {
                 return div()
                     .px_4()
@@ -313,14 +321,20 @@ impl Render for PullsTab {
                     .gap_2()
                     .child(e.clone())
                     .child(look::hint(
-                        "Pull requests come from the GitHub CLI. Install gh and run gh auth login.",
+                        format!(
+                            "{} come from the {} CLI. Install {} and run {} auth login.",
+                            self.host.requests(),
+                            self.host.name(),
+                            self.host.cli(),
+                            self.host.cli()
+                        ),
                         pal,
                     ));
             }
             Some(Ok(list)) => list.clone(),
         };
         if list.is_empty() {
-            return div().child(note("No open pull requests.".into()));
+            return div().child(note(format!("No open {}s.", self.host.request())));
         }
         // Only now does the field show: one focused before, while the
         // list loads, would lose the focus at once.
@@ -354,7 +368,7 @@ impl Render for PullsTab {
                     .map(|e| div().px_4().pb_2().child(look::error(e, pal))),
             )
             .when(shown.is_empty(), |el| {
-                el.child(note("No pull request matches.".into()))
+                el.child(note(format!("No {} matches.", self.host.request())))
             })
             .child(
                 div()

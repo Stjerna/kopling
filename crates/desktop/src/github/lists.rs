@@ -1,5 +1,7 @@
-//! Your pull requests and repos on GitHub, with a filter. On the first
-//! page and in the **Open a repo** dialog, left of the repo picker.
+//! Your pull requests and repos on GitHub, and merge requests and
+//! projects on GitLab, with a filter. On the first page and in the
+//! **Open a repo** dialog, left of the repo picker. The two hosts' lists
+//! load apart and show together, newest first.
 //!
 //! A click on a pull request downloads it and opens its repo on it; a
 //! repo opens as from the picker. One with no copy here asks to clone it
@@ -128,9 +130,8 @@ impl Lists {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let query = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Find a pull request or repo on GitHub")
-        });
+        let query =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Find a pull request or repo"));
         let mut subscriptions = vec![cx.subscribe_in(
             &query,
             window,
@@ -145,6 +146,9 @@ impl Lists {
         )];
         if let Some(hub) = hub.upgrade() {
             subscriptions.push(cx.observe(&hub, |this, _, cx| this.hub_changed(cx)));
+        }
+        if let Some(gitlab) = crate::gitlab::hub(cx) {
+            subscriptions.push(cx.observe(&gitlab, |this, _, cx| this.hub_changed(cx)));
         }
         Lists {
             server,
@@ -260,16 +264,34 @@ impl Lists {
         cx.notify();
     }
 
+    /// Who is logged in where, on both hosts: the lists load again when
+    /// it changes.
     fn logins(&self, cx: &App) -> Vec<String> {
-        let Some(hub) = self.hub.upgrade() else {
-            return Vec::new();
-        };
-        let hub = hub.read(cx);
-        hub.status
+        let mut all: Vec<String> = self
+            .hub
+            .upgrade()
             .iter()
-            .flat_map(|s| &s.accounts)
-            .map(|a| format!("{}@{}", a.login, a.host))
-            .collect()
+            .flat_map(|hub| {
+                hub.read(cx)
+                    .status
+                    .iter()
+                    .flat_map(|s| &s.accounts)
+                    .map(|a| format!("{}@{}", a.login, a.host))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        all.extend(
+            gitlab_accounts(cx)
+                .into_iter()
+                .map(|a| format!("gitlab:{a}")),
+        );
+        all
+    }
+
+    /// Which hosts to ask: GitHub, GitLab, each when logged in.
+    fn hosts(&self, cx: &App) -> (bool, bool) {
+        let github = self.hub.upgrade().is_some_and(|h| h.read(cx).connected());
+        (github, !gitlab_accounts(cx).is_empty())
     }
 
     /// Asks GitHub again, through the server, when the lists are a
@@ -289,6 +311,7 @@ impl Lists {
         self.loaded_for = Some(logins);
         self.loaded_at = Some(Instant::now());
         self.load_pulls(cx);
+        let (github, gitlab) = self.hosts(cx);
         let server = self.server.clone();
         let filters = cx.background_spawn(async move { api::github::filters(&server) });
         cx.spawn(async move |this, cx| {
@@ -303,7 +326,16 @@ impl Lists {
         })
         .detach();
         let server = self.server.clone();
-        let repos = cx.background_spawn(async move { api::github::repos(&server) });
+        let repos = cx.background_spawn(async move {
+            both(
+                github.then(|| api::github::repos(&server)),
+                gitlab.then(|| api::gitlab::repos(&server)),
+                |mut a, b| {
+                    a.extend(b);
+                    a
+                },
+            )
+        });
         cx.spawn(async move |this, cx| {
             let repos = repos.await;
             let _ = this.update(cx, |this, cx| {
@@ -325,7 +357,14 @@ impl Lists {
         cx.notify();
         let asked = self.prs_asked;
         let server = self.server.clone();
-        let prs = cx.background_spawn(async move { api::github::pull_requests(&server) });
+        let (github, gitlab) = self.hosts(cx);
+        let prs = cx.background_spawn(async move {
+            both(
+                github.then(|| api::github::pull_requests(&server)),
+                gitlab.then(|| api::gitlab::pull_requests(&server)),
+                logic::merge_pull_requests,
+            )
+        });
         cx.spawn(async move |this, cx| {
             let prs = prs.await;
             let _ = this.update(cx, |this, cx| {
@@ -353,6 +392,7 @@ impl Lists {
     fn open_repo(&mut self, repo: &Repo, window: &mut Window, cx: &mut Context<Self>) {
         let then: OnCloned = std::rc::Rc::new(open::repo);
         self.with_copy(
+            repo.kind,
             &repo.host,
             &repo.repo,
             repo.local.as_deref(),
@@ -377,6 +417,8 @@ impl Render for Lists {
             let h = hub.read(cx);
             (h.status.clone(), h.connected())
         };
+        // Logged in to GitLab: the lists show, GitHub or not.
+        let gitlab = !gitlab_accounts(cx).is_empty();
         let root = div()
             // The arrows move through the rows, not the cursor in the
             // filter; Enter opens the lit one.
@@ -388,10 +430,10 @@ impl Render for Lists {
             .min_w_0()
             .text_size(px(14.0))
             .text_color(pal.text);
-        let Some(status) = status else {
+        let Some(status) = status.or_else(|| gitlab.then(Default::default)) else {
             return root.child(div().text_color(pal.muted).child("Checking GitHub…"));
         };
-        if !status.installed {
+        if !status.installed && !gitlab {
             return root.child(
                 card("GitHub", pal).child(
                     div()
@@ -416,7 +458,7 @@ impl Render for Lists {
                 ),
             );
         }
-        if !connected {
+        if !connected && !gitlab {
             return root.child(
                 card("GitHub", pal)
                     .child(note_plain(
@@ -471,13 +513,47 @@ impl Render for Lists {
             .child(waiting),
         )
         .child(card_with("Opened by you", self.group_count(1), None, pal).child(mine))
-        .child(card("Repos on GitHub", pal).child(repos))
+        .child(
+            card(
+                match (connected, gitlab) {
+                    (true, true) => "Your repos",
+                    (false, true) => "Projects on GitLab",
+                    _ => "Repos on GitHub",
+                },
+                pal,
+            )
+            .child(repos),
+        )
     }
 }
 
-/// What names a pull request in the lists, like `me/app#7`.
+/// What names a pull request in the lists, like `me/app#7`, or a merge
+/// request, like `group/app!7`.
 fn key(pr: &PullRequest) -> String {
-    format!("{}#{}", pr.repo, pr.number)
+    format!("{}{}", pr.repo, pr.kind.mark(pr.number))
+}
+
+/// The servers `glab` is logged in to.
+fn gitlab_accounts(cx: &App) -> Vec<String> {
+    crate::gitlab::hub(cx)
+        .map(|h| h.read(cx).servers().into_iter().map(String::from).collect())
+        .unwrap_or_default()
+}
+
+/// Both hosts' answers as one: each that was asked, joined by `join`.
+/// One failing while the other works shows the other's alone. Fails
+/// only when every host asked failed.
+fn both<T>(
+    github: Option<anyhow::Result<T>>,
+    gitlab: Option<anyhow::Result<T>>,
+    join: impl Fn(T, T) -> T,
+) -> anyhow::Result<T> {
+    match (github, gitlab) {
+        (Some(Ok(a)), Some(Ok(b))) => Ok(join(a, b)),
+        (Some(Ok(a)), _) | (_, Some(Ok(a))) => Ok(a),
+        (Some(Err(e)), _) | (_, Some(Err(e))) => Err(e),
+        (None, None) => Err(anyhow::anyhow!("not logged in anywhere")),
+    }
 }
 
 /// Who approved and who asked for changes, as `ReviewMarks`. Hover one

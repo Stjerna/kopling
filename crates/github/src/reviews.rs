@@ -2,36 +2,8 @@
 //! GitHub's GraphQL API: `gh pr list` and `gh search prs` leave out the
 //! commit each review was on, so they can't tell when one is outdated.
 
-use serde::{Deserialize, Serialize};
-
-/// A reviewer's latest approval or request for changes. Plain comments
-/// and dismissed reviews are left out.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Review {
-    pub author: String,
-    pub state: ReviewState,
-    /// True when commits were pushed after it, so it was on older code.
-    pub outdated: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReviewState {
-    Approved,
-    ChangesRequested,
-}
-
-/// How the CI checks on a pull request's newest commit stand.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Checks {
-    /// It has no checks.
-    #[default]
-    None,
-    Running,
-    Passing,
-    Failing,
-}
+pub use kopling_hosts::{Checks, Review, ReviewState};
+use serde::Deserialize;
 
 /// The fields a pull request in a query needs for [`GqlReviews`]: its
 /// reviews and its checks.

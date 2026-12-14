@@ -156,7 +156,7 @@ pub(super) fn place_label(
             .into_any_element(),
         );
     }
-    shown.github.then(|| {
+    shown.host.is_some().then(|| {
         div()
             .flex_none()
             .text_size(px(12.0))
@@ -341,7 +341,7 @@ pub(super) fn small_button(
 /// that shows: it draws the form when the form's first row doesn't.
 /// Comment rows stay put when the code scrolls sideways.
 /// The right-click menu of comment `c` in thread `t`: reply, resolve
-/// or reopen the thread, copy the text, open it on GitHub.
+/// or reopen the thread, copy the text, open it on its code host.
 pub(super) fn card_menu(
     t: &Thread,
     c: &Comment,
@@ -349,6 +349,7 @@ pub(super) fn card_menu(
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     let (root, resolved) = (t.root().id, t.resolved());
     let (body, url) = (c.body.clone(), c.url.clone());
+    let open_on = format!("Open on {}", c.place.name());
     let panel = look.panel.clone();
     move |menu, _, _| {
         let reply = panel.clone();
@@ -368,7 +369,7 @@ pub(super) fn card_menu(
             .item(crate::right_click::copy("Copy text", body.clone()));
         match url.is_empty() {
             true => menu,
-            false => menu.link("Open on GitHub", url.clone()),
+            false => menu.link(open_on.clone(), url.clone()),
         }
     }
 }

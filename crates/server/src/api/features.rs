@@ -2,10 +2,12 @@
 
 use axum::response::Json;
 
-/// Like `["github"]`.
+/// Like `["github", "gitlab"]`.
 pub(super) async fn list() -> Json<Vec<&'static str>> {
     Json(vec![
         #[cfg(feature = "github")]
         "github",
+        #[cfg(feature = "gitlab")]
+        "gitlab",
     ])
 }

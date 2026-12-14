@@ -109,10 +109,8 @@ impl SettingsDialog {
     fn listed(&self) -> Vec<(Section, &'static str, &'static str)> {
         SECTIONS
             .iter()
-            .filter(|(s, _, _, feature)| {
-                slot(*s).is_some()
-                    && (feature.is_none_or(|f| self.features.iter().any(|g| g == f))
-                        || *s == self.section)
+            .filter(|(s, _, _, needs)| {
+                slot(*s).is_some() && (super::built_in(needs, &self.features) || *s == self.section)
             })
             .map(|(s, name, hint, _)| (*s, *name, *hint))
             .collect()

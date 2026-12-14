@@ -1,10 +1,12 @@
-//! A pull request in a worktree of its own: for showing two pull requests
-//! of one repo on one canvas. A canvas shows one range per repo, so the
-//! second one opens from its own folder, which git shares with the repo.
+//! A change request in a worktree of its own: for showing two pull
+//! requests (or merge requests) of one repo on one canvas. A canvas shows
+//! one range per repo, so the second one opens from its own folder, which
+//! git shares with the repo.
 //!
 //! The folders live in kopling's data folder, like
 //! `pr-worktrees/github.com/owner/app-pr-7`, so the canvas names it
-//! `app-pr-7`. Opening one again checks out its newest commits. Ones not
+//! `app-pr-7`. A merge request's is `app-mr-7`. GitLab's nested groups
+//! make one folder, joined with `~`: `gitlab.com/group~sub/app-mr-7`. Opening one again checks out its newest commits. Ones not
 //! opened for [`KEEP_FOR`] go the next time any is made. Settings lists
 //! them with [`list`], and removes them with [`remove`].
 
@@ -18,34 +20,35 @@ use kopling_git::actions::{NETWORK_TIMEOUT, git};
 use kopling_git::{DiffRange, repo_root};
 use serde::Serialize;
 
-use crate::pulls::{GitHubRepo, PR_REFS, open_pull_request};
+use crate::HostKind;
+use crate::git::Site;
 
 /// How long a pull request's worktree stays without being opened.
 pub const KEEP_FOR: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
-/// A pull request checked out in a worktree of its own.
+/// A change request checked out in a worktree of its own.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PullWorktree {
     /// The worktree's folder: open this, not the repo.
     pub path: PathBuf,
-    /// The range with its changes, as [`open_pull_request`] gives it.
+    /// The range with its changes, as its host's `open` gave it.
     pub range: DiffRange,
 }
 
-/// Downloads pull request `number` into `repo`, as [`open_pull_request`]
-/// does, then checks it out in a worktree under `under`. One made before
-/// for it is used again, on its newest commits.
-pub fn pull_request_worktree(
+/// Checks out change request `number` on `kind`, downloaded already with
+/// `range`, in a worktree under `under`. One made before for it is used
+/// again, on its newest commits.
+pub fn checkout(
     repo: &Repository,
+    kind: HostKind,
     number: u64,
-    base: &str,
+    range: DiffRange,
     under: &Path,
 ) -> Result<PullWorktree> {
-    let range = open_pull_request(repo, number, base)?;
-    let site = GitHubRepo::of(repo)?;
-    let dir = folder(under, &site.host, &site.path, number)?;
+    let site = Site::of(repo)?;
+    let dir = folder(under, &site.host, &site.path, kind, number)?;
     let root = repo_root(repo)?;
-    let pr_ref = format!("{PR_REFS}/{number}");
+    let pr_ref = format!("{}/{number}", kind.refs());
     if dir.exists() {
         let wt =
             Repository::open(&dir).with_context(|| format!("{} is in the way", dir.display()))?;
@@ -82,26 +85,31 @@ pub fn pull_request_worktree(
     Ok(PullWorktree { path: dir, range })
 }
 
-/// Where pull request `number` of `owner/name` on `host` goes under
-/// `under`. Refuses names that would step out of it.
-fn folder(under: &Path, host: &str, path: &str, number: u64) -> Result<PathBuf> {
-    let Some((owner, name)) = path.split_once('/') else {
+/// The end of a worktree's folder name: `-pr-` or `-mr-`, then the number.
+fn tag(kind: HostKind) -> &'static str {
+    match kind {
+        HostKind::GitHub => "-pr-",
+        HostKind::GitLab => "-mr-",
+    }
+}
+
+/// Where change request `number` of `path` on `host` goes under `under`.
+/// Refuses names that would step out of it.
+fn folder(under: &Path, host: &str, path: &str, kind: HostKind, number: u64) -> Result<PathBuf> {
+    let Some((owner, name)) = path.rsplit_once('/') else {
         bail!("{path} names no repo");
     };
     let name = name.strip_suffix(".git").unwrap_or(name);
-    for part in [host, owner, name] {
-        let plain = !part.is_empty()
-            && !part.starts_with('.')
-            && !part.contains(['/', '\\', ':'])
-            && part != "..";
-        if !plain {
-            bail!("{host}/{path} can't name a folder");
-        }
+    let plain = |part: &str| {
+        !part.is_empty() && !part.starts_with('.') && !part.contains(['/', '\\', ':', '~'])
+    };
+    if !plain(host) || !plain(name) || !owner.split('/').all(plain) {
+        bail!("{host}/{path} can't name a folder");
     }
     Ok(under
         .join(host)
-        .join(owner)
-        .join(format!("{name}-pr-{number}")))
+        .join(owner.replace('/', "~"))
+        .join(format!("{name}{}{number}", tag(kind))))
 }
 
 /// Whether `a` and `b` are checkouts of one repo: they share its `.git`.
@@ -143,10 +151,12 @@ fn remove_old(under: &Path, except: &Path, keep: Duration) {
     }
 }
 
-/// A pull request's worktree under kopling's folder, for Settings.
+/// A change request's worktree under kopling's folder, for Settings.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Listed {
     pub path: PathBuf,
+    /// The code host it is from.
+    pub kind: HostKind,
     /// Like `github.com`.
     pub host: String,
     /// Like `owner/app`.
@@ -166,7 +176,9 @@ pub fn list(under: &Path) -> Vec<Listed> {
             let rel = dir.strip_prefix(under).ok()?;
             let mut parts = rel.iter().map(|p| p.to_string_lossy().to_string());
             let (host, owner, folder) = (parts.next()?, parts.next()?, parts.next()?);
-            let (name, number) = folder.rsplit_once("-pr-")?;
+            let (kind, (name, number)) = HostKind::ALL
+                .into_iter()
+                .find_map(|k| Some((k, folder.rsplit_once(tag(k))?)))?;
             let number = number.parse().ok()?;
             let dirty = Repository::open(&dir)
                 .ok()
@@ -178,7 +190,8 @@ pub fn list(under: &Path) -> Vec<Listed> {
                 .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs() as i64);
             Some(Listed {
-                repo: format!("{owner}/{name}"),
+                kind,
+                repo: format!("{}/{name}", owner.replace('~', "/")),
                 host,
                 number,
                 dirty,
@@ -195,7 +208,10 @@ pub fn list(under: &Path) -> Vec<Listed> {
 /// `under`. One with changes made in it stays, unless `force`.
 pub fn remove(under: &Path, path: &Path, force: bool) -> Result<()> {
     if !worktree_dirs(under).iter().any(|d| d == path) {
-        bail!("{} is not a pull request's worktree", path.display());
+        bail!(
+            "{} is not a pull or merge request's worktree",
+            path.display()
+        );
     }
     remove_dir(under, path, force)
 }
@@ -247,23 +263,49 @@ mod tests {
     #[test]
     fn names_the_folder_after_the_repo_and_number() {
         let under = Path::new("/data/pr-worktrees");
+        let gh = HostKind::GitHub;
         assert_eq!(
-            folder(under, "github.com", "owner/app", 7).unwrap(),
+            folder(under, "github.com", "owner/app", gh, 7).unwrap(),
             Path::new("/data/pr-worktrees/github.com/owner/app-pr-7")
         );
         assert_eq!(
-            folder(under, "github.com", "owner/app.git", 7).unwrap(),
+            folder(under, "github.com", "owner/app.git", gh, 7).unwrap(),
             Path::new("/data/pr-worktrees/github.com/owner/app-pr-7")
+        );
+        assert_eq!(
+            folder(under, "gitlab.com", "group/sub/app", HostKind::GitLab, 7).unwrap(),
+            Path::new("/data/pr-worktrees/gitlab.com/group~sub/app-mr-7")
         );
     }
 
     #[test]
     fn refuses_names_that_step_out() {
         let under = Path::new("/data/pr-worktrees");
-        assert!(folder(under, "github.com", "../app", 7).is_err());
-        assert!(folder(under, "github.com", "owner/..", 7).is_err());
-        assert!(folder(under, "..", "owner/app", 7).is_err());
-        assert!(folder(under, "github.com", "owner/a/b", 7).is_err());
-        assert!(folder(under, "github.com", "noslash", 7).is_err());
+        let gh = HostKind::GitHub;
+        assert!(folder(under, "github.com", "../app", gh, 7).is_err());
+        assert!(folder(under, "github.com", "owner/..", gh, 7).is_err());
+        assert!(folder(under, "..", "owner/app", gh, 7).is_err());
+        assert!(folder(under, "github.com", "owner/../b", gh, 7).is_err());
+        assert!(folder(under, "github.com", "a~b/app", gh, 7).is_err());
+        assert!(folder(under, "github.com", "noslash", gh, 7).is_err());
+    }
+
+    #[test]
+    fn lists_both_kinds() {
+        let under = tempfile::tempdir().unwrap();
+        for dir in ["github.com/owner/app-pr-7", "gitlab.com/group~sub/app-mr-3"] {
+            fs::create_dir_all(under.path().join(dir)).unwrap();
+        }
+        let got: Vec<_> = list(under.path())
+            .into_iter()
+            .map(|l| (l.kind, l.repo, l.number))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (HostKind::GitHub, "owner/app".to_string(), 7),
+                (HostKind::GitLab, "group/sub/app".to_string(), 3),
+            ]
+        );
     }
 }

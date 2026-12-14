@@ -340,6 +340,7 @@ mod tests {
     #[test]
     fn a_click_asks_what_the_system_notification_asks() {
         let pull = Pull {
+            kind: Default::default(),
             host: "github.com".into(),
             repo: "me/app".into(),
             number: 7,

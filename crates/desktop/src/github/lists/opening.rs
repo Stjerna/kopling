@@ -5,8 +5,10 @@ use super::*;
 
 impl Lists {
     /// Runs `then` with the repo's folder, cloning it first if needed.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn with_copy(
         &mut self,
+        kind: crate::hosts::HostKind,
         host: &str,
         repo: &str,
         local: Option<&str>,
@@ -30,7 +32,7 @@ impl Lists {
             then(path, window, cx);
         });
         let (host, repo) = (host.to_string(), repo.to_string());
-        hub.update(cx, |h, cx| h.show_clone(host, repo, then, window, cx));
+        hub.update(cx, |h, cx| h.show_clone(kind, host, repo, then, window, cx));
     }
 
     /// Opens one pull request, in place of the tab in front.
@@ -74,7 +76,15 @@ impl Lists {
                 this.download(key, local, number, new_tab, window, cx)
             });
         });
-        self.with_copy(&pr.host, &pr.repo, pr.local.as_deref(), then, window, cx);
+        self.with_copy(
+            pr.kind,
+            &pr.host,
+            &pr.repo,
+            pr.local.as_deref(),
+            then,
+            window,
+            cx,
+        );
     }
 
     /// The picked pull requests, in the order they were picked.

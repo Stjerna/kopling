@@ -457,6 +457,8 @@ impl Kopling {
                 this.add_together(pulls, window, cx)
             });
         });
+        let gitlab = crate::gitlab::start(server.clone(), cx);
+        cx.observe(&gitlab, |_, _, cx| cx.notify()).detach();
         let hub = crate::github::start(server, on_open, on_new_tab, window, cx);
         cx.observe(&hub, |_, _, cx| cx.notify()).detach();
     }
@@ -567,20 +569,21 @@ impl Kopling {
         };
         let Some(local) = local else {
             let me = cx.entity().downgrade();
-            let (host, repo) = (pull.host.clone(), pull.repo.clone());
+            let (kind, host, repo) = (pull.kind, pull.host.clone(), pull.repo.clone());
             let then: crate::github::OnCloned = Rc::new(move |path, window, cx| {
                 let pull = pull.clone();
                 let _ = me.update(cx, |this, cx| this.open_pull(pull, Some(path), window, cx));
             });
-            return crate::github::open::clone_then(host, repo, then, window, cx);
+            return crate::github::open::clone_then(kind, host, repo, then, window, cx);
         };
-        kopling_log::info!("opening {}#{} in {local}", pull.repo, pull.number);
+        let mark = pull.kind.mark(pull.number);
+        kopling_log::info!("opening {}{mark} in {local}", pull.repo);
         let work = crate::github::open::download(&server, &local, pull.number, cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Ok(range) => this.add_new(local, range, window, cx),
-                Err(e) => this.say(format!("{}#{}: {e:#}", pull.repo, pull.number), window, cx),
+                Err(e) => this.say(format!("{}{mark}: {e:#}", pull.repo), window, cx),
             });
         })
         .detach();

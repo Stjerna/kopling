@@ -80,6 +80,9 @@ pub(crate) struct AppState {
     pub(crate) installs: Mutex<HashMap<&'static str, crate::api::InstallState>>,
     #[cfg(feature = "github")]
     pub(crate) github: crate::github::GitHubState,
+    /// The `glab auth login` the user started, while it runs.
+    #[cfg(feature = "gitlab")]
+    pub(crate) gitlab_login: Mutex<Option<kopling_hosts::login::Login>>,
     /// The terminals agents run in, and the comments sent to them.
     pub(crate) agents: crate::agents::Agents,
 }
@@ -95,8 +98,8 @@ impl AppState {
             .entry(root.clone())
             .or_insert_with(|| {
                 crate::recent::remember(&root);
-                #[cfg(feature = "github")]
-                crate::github::clones::remember(&root);
+                #[cfg(any(feature = "github", feature = "gitlab"))]
+                crate::clones::remember(&root);
                 Arc::new(OpenRepo {
                     pool: Mutex::new(Pool::new(&root, self.config.lsp_timeout)),
                     root: root.clone(),

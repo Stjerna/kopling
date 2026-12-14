@@ -14,7 +14,9 @@ kopling-comments.workspace = true
 kopling-dirs.workspace = true
 kopling-git.workspace = true
 kopling-github = { workspace = true, optional = true }
+kopling-gitlab = { workspace = true, optional = true }
 kopling-graph.workspace = true
+kopling-hosts.workspace = true
 kopling-log.workspace = true
 kopling-lsp.workspace = true
 kopling-summary.workspace = true
@@ -36,10 +38,12 @@ notify-rust = "4.19.0"
 tempfile.workspace = true
 
 [features]
-default = ["github"]
+default = ["github", "gitlab"]
 # GitHub pull requests, reviews, line comments and the home screen's
 # lists, through `gh`. Without it, none of these are built in.
 github = ["dep:kopling-github"]
+# GitLab merge requests, approvals and line comments, through `glab`.
+gitlab = ["dep:kopling-gitlab"]
 
 [lints]
 workspace = true

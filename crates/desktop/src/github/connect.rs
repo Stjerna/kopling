@@ -1,8 +1,9 @@
-//! **Connect to GitHub**: logs in to GitHub.com or a GitHub Enterprise
-//! server through `gh`, with a code entered on the website.
+//! **Connect to GitHub** or **Connect to GitLab**: logs in to GitHub.com
+//! or a GitHub Enterprise server through `gh`, or to GitLab.com or your
+//! own GitLab server through `glab`, with a code entered on the website.
 //!
-//! Pick where, then **Connect**: the server starts `gh auth login` and
-//! gives a code. Copy it, enter it on the website, and the dialog asks
+//! Pick where, then **Connect**: the server starts `gh auth login` (or
+//! `glab auth login`) and gives a code. Copy it, enter it on the website, and the dialog asks
 //! the server every 1.5 s until `gh` is done. Closing it stops a login
 //! that still waits. Enter connects, Esc closes.
 
@@ -17,6 +18,7 @@ use super::data::{Account, LoginCode, LoginState, Status};
 use super::logic;
 use super::{Hub, look};
 use crate::api;
+use crate::hosts::HostKind;
 use crate::server::Server;
 use crate::theme::Palette;
 use crate::widgets::spot;
@@ -41,6 +43,8 @@ enum Step {
 
 pub struct ConnectDialog {
     server: Server,
+    /// Which host to log in to.
+    pub kind: HostKind,
     hub: WeakEntity<Hub>,
     /// The prompt on the first run, rather than from Settings.
     pub first: bool,
@@ -56,8 +60,10 @@ pub struct ConnectDialog {
 }
 
 impl ConnectDialog {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         server: Server,
+        kind: HostKind,
         hub: WeakEntity<Hub>,
         first: bool,
         status: Status,
@@ -66,9 +72,12 @@ impl ConnectDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         let connected: Vec<&str> = status.accounts.iter().map(|a| a.host.as_str()).collect();
-        let guess = logic::enterprise_guess(suggested, &connected);
+        let guess = logic::enterprise_guess(dotcom(kind), suggested, &connected);
         let host = cx.new(|cx| {
-            let mut s = InputState::new(window, cx).placeholder("github.example.com");
+            let mut s = InputState::new(window, cx).placeholder(match kind {
+                HostKind::GitHub => "github.example.com",
+                HostKind::GitLab => "gitlab.example.com",
+            });
             if let Some(g) = &guess {
                 s.set_value(g.clone(), window, cx);
             }
@@ -85,6 +94,7 @@ impl ConnectDialog {
         )];
         ConnectDialog {
             server,
+            kind,
             hub,
             first,
             status,
@@ -113,7 +123,11 @@ impl ConnectDialog {
 
     /// The host to log in to; empty when none was typed.
     fn target(&self, cx: &App) -> String {
-        logic::login_host(self.enterprise, &self.host.read(cx).value())
+        logic::login_host(
+            dotcom(self.kind),
+            self.enterprise,
+            &self.host.read(cx).value(),
+        )
     }
 
     /// Closes the dialog, once this view is done with its update: the
@@ -140,8 +154,8 @@ impl ConnectDialog {
         self.step = Step::Starting;
         window.focus(&self.focus, cx);
         cx.notify();
-        let server = self.server.clone();
-        let work = cx.background_spawn(async move { api::github::start_login(&server, &target) });
+        let (server, kind) = (self.server.clone(), self.kind);
+        let work = cx.background_spawn(async move { start_login(kind, &server, &target) });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -163,23 +177,28 @@ impl ConnectDialog {
 
     /// Asks until the user is done on the website.
     fn wait_for_login(&self, cx: &mut Context<Self>) -> Task<()> {
-        let server = self.server.clone();
+        let (server, kind) = (self.server.clone(), self.kind);
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(POLL).await;
                 let server = server.clone();
                 let now = cx
-                    .background_spawn(async move { api::github::login_state(&server) })
+                    .background_spawn(async move { login_state(kind, &server) })
                     .await;
                 let next = match now {
                     Ok(LoginState::Waiting) => continue,
                     Ok(LoginState::Failed { message }) => Step::Error(message),
                     Err(e) => Step::Error(format!("{e:#}")),
                     Ok(LoginState::Done) => {
-                        let Ok(Some(refresh)) = this.update(cx, |this, cx| {
-                            this.hub
+                        let Ok(Some(refresh)) = this.update(cx, |this, cx| match kind {
+                            HostKind::GitHub => this
+                                .hub
                                 .upgrade()
-                                .map(|hub| hub.update(cx, |h, cx| h.refresh(cx)))
+                                .map(|hub| hub.update(cx, |h, cx| h.refresh(cx))),
+                            HostKind::GitLab => crate::gitlab::hub(cx).map(|hub| {
+                                let task = hub.update(cx, |h, cx| h.refresh(cx));
+                                cx.spawn(async move |_, _| task.await.map(gitlab_status))
+                            }),
                         }) else {
                             return;
                         };
@@ -228,12 +247,20 @@ impl ConnectDialog {
     }
 
     fn not_installed(&self, pal: Palette, cx: &mut Context<Self>) -> Div {
-        look::form()
-            .child(div().child(look::rich(
+        let (text, link, url) = match self.kind {
+            HostKind::GitHub => (
                 "Pull requests and reviews use the GitHub CLI, `gh`. It is not installed.",
-                pal,
-                cx,
-            )))
+                "Get the GitHub CLI ↗",
+                "https://cli.github.com",
+            ),
+            HostKind::GitLab => (
+                "Merge requests and reviews use GitLab's CLI, `glab`. It is not installed.",
+                "Get GitLab's CLI ↗",
+                "https://gitlab.com/gitlab-org/cli#installation",
+            ),
+        };
+        look::form()
+            .child(div().child(look::rich(text, pal, cx)))
             .child(
                 div()
                     .flex()
@@ -246,13 +273,13 @@ impl ConnectDialog {
                                 .text_color(pal.accent)
                                 .cursor_pointer()
                                 .hover(|el| el.underline())
-                                .child("Get the GitHub CLI ↗"),
+                                .child(link),
                             "get-gh",
                         )
-                        .on_click(|_, _, cx| cx.open_url("https://cli.github.com")),
+                        .on_click(move |_, _, cx| cx.open_url(url)),
                     )
                     .child(look::hint(
-                        "Then open Settings, and connect under GitHub.",
+                        "Then open Settings, and connect under Accounts.",
                         pal,
                     )),
             )
@@ -272,6 +299,18 @@ impl ConnectDialog {
             "Log in to see pull requests, and to approve or comment on them. "
         } else {
             ""
+        };
+        let (uses, dotcom_label, own_label) = match self.kind {
+            HostKind::GitHub => (
+                "This uses the GitHub CLI, `gh`. Without it, nothing is sent to GitHub.",
+                "GitHub.com",
+                "GitHub Enterprise",
+            ),
+            HostKind::GitLab => (
+                "This uses GitLab's CLI, `glab`. Without it, nothing is sent to GitLab.",
+                "GitLab.com",
+                "Your own server",
+            ),
         };
         let radio = |name: &'static str, label: &'static str, on: bool, enterprise: bool| {
             spot(
@@ -302,13 +341,7 @@ impl ConnectDialog {
             )
         };
         look::form()
-            .child(div().child(look::rich(
-                &format!(
-                    "{lead}This uses the GitHub CLI, `gh`. Without it, nothing is sent to GitHub."
-                ),
-                pal,
-                cx,
-            )))
+            .child(div().child(look::rich(&format!("{lead}{uses}"), pal, cx)))
             .children((!self.status.accounts.is_empty()).then(|| {
                 div()
                     .flex()
@@ -336,16 +369,11 @@ impl ConnectDialog {
                             .gap_y(px(6.0))
                             .child(radio(
                                 "github-dotcom",
-                                "GitHub.com",
+                                dotcom_label,
                                 !self.enterprise,
                                 false,
                             ))
-                            .child(radio(
-                                "github-enterprise",
-                                "GitHub Enterprise",
-                                self.enterprise,
-                                true,
-                            )),
+                            .child(radio("github-enterprise", own_label, self.enterprise, true)),
                     )
                     .when(self.enterprise, |el| {
                         el.child(
@@ -353,6 +381,9 @@ impl ConnectDialog {
                                 .font_family(mono.clone())
                                 .child(Input::new(&self.host).appearance(false)),
                         )
+                        .when(self.kind == HostKind::GitLab, |el| {
+                            el.child(look::hint("Needs GitLab 17.9 or newer.", pal))
+                        })
                     }),
             )
             .child(
@@ -463,6 +494,52 @@ impl ConnectDialog {
                         .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
                 ),
             )
+    }
+}
+
+/// Where the host is when it isn't your own server.
+fn dotcom(kind: HostKind) -> &'static str {
+    match kind {
+        HostKind::GitHub => logic::DEFAULT_HOST,
+        HostKind::GitLab => "gitlab.com",
+    }
+}
+
+fn start_login(kind: HostKind, server: &Server, host: &str) -> anyhow::Result<LoginCode> {
+    match kind {
+        HostKind::GitHub => api::github::start_login(server, host),
+        HostKind::GitLab => api::gitlab::start_login(server, host),
+    }
+}
+
+fn login_state(kind: HostKind, server: &Server) -> anyhow::Result<LoginState> {
+    match kind {
+        HostKind::GitHub => api::github::login_state(server),
+        HostKind::GitLab => api::gitlab::login_state(server),
+    }
+}
+
+/// Stops a login that still waits for the website.
+pub fn cancel_login(kind: HostKind, server: &Server) -> anyhow::Result<()> {
+    match kind {
+        HostKind::GitHub => api::github::cancel_login(server),
+        HostKind::GitLab => api::gitlab::cancel_login(server),
+    }
+}
+
+/// GitLab's logins, as the dialog shows them.
+pub fn gitlab_status(s: crate::gitlab::Status) -> Status {
+    Status {
+        installed: s.installed,
+        accounts: s
+            .accounts
+            .into_iter()
+            .map(|a| Account {
+                host: a.host,
+                login: a.login,
+            })
+            .collect(),
+        asked: true,
     }
 }
 

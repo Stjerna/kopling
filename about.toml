@@ -1,5 +1,5 @@
 # cargo-about's settings, for THIRD_PARTY_LICENSES.txt. Make it with
-# scripts/notices.sh. See docs/plans/open-source.md.
+# scripts/notices.py.
 
 # The licenses we take, best first: where a library offers a choice,
 # the first one here wins.

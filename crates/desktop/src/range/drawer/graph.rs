@@ -691,17 +691,27 @@ pub(super) fn label_menu(
             )
             .separator()
             .item(right_click::copy("Copy name", r.name.clone()));
-        let remote = drawer
+        let Some((host, remote)) = drawer
             .repo_now(cx)
             .remote
-            .filter(|r| r.contains("github.com"));
-        let page = match r.kind {
-            RefKind::Tag => Some(format!("releases/tag/{}", r.name)),
-            RefKind::Branch => Some(format!("tree/{}", r.name)),
-            RefKind::Remote => r.name.split_once('/').map(|(_, b)| format!("tree/{b}")),
+            .and_then(|r| super::pick::web_host(r, cx))
+        else {
+            return menu;
         };
-        match remote.zip(page) {
-            Some((remote, page)) => menu.link("Open on GitHub", format!("{remote}/{page}")),
+        let (tag, tree) = match host {
+            crate::hosts::HostKind::GitHub => ("releases/tag", "tree"),
+            crate::hosts::HostKind::GitLab => ("-/tags", "-/tree"),
+        };
+        let page = match r.kind {
+            RefKind::Tag => Some(format!("{tag}/{}", r.name)),
+            RefKind::Branch => Some(format!("{tree}/{}", r.name)),
+            RefKind::Remote => r.name.split_once('/').map(|(_, b)| format!("{tree}/{b}")),
+        };
+        match page {
+            Some(page) => menu.link(
+                format!("Open on {}", host.name()),
+                format!("{remote}/{page}"),
+            ),
             None => menu,
         }
     }

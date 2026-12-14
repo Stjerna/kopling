@@ -48,7 +48,7 @@ impl ReviewDialog {
             }
         });
         let (s, repo, number) = (server.clone(), target.repo.clone(), target.number);
-        let work = cx.background_spawn(async move { api::github::review_info(&s, &repo, number) });
+        let work = cx.background_spawn(async move { api::host::review_info(&s, &repo, number) });
         // The field shows, and takes the focus, once GitHub answers.
         cx.spawn_in(window, async move |this, cx| {
             let info = work.await.map_err(|e| format!("{e:#}"));
@@ -74,9 +74,13 @@ impl ReviewDialog {
         }
     }
 
-    /// Its title, like "Review app #7".
+    /// Its title, like "Review app #7" or "Review app !7".
     pub fn title(&self) -> String {
-        format!("Review {} #{}", self.target.name, self.target.number)
+        format!(
+            "Review {} {}",
+            self.target.name,
+            self.target.host.mark(self.target.number)
+        )
     }
 
     fn send(&mut self, verdict: ReviewVerdict, cx: &mut Context<Self>) {
@@ -92,7 +96,7 @@ impl ReviewDialog {
             self.target.number,
         );
         let work = cx.background_spawn(async move {
-            api::github::review(&server, &repo, number, verdict, &body)
+            api::host::review(&server, &repo, number, verdict, &body)
         });
         cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -142,7 +146,7 @@ impl ReviewDialog {
                             .flex_none()
                             .font_family(mono.clone())
                             .text_color(pal.muted)
-                            .child(format!("#{}", t.number)),
+                            .child(t.host.mark(t.number)),
                     )
                     .child(
                         div()
@@ -172,12 +176,12 @@ impl ReviewDialog {
                             .text_color(pal.accent)
                             .cursor_pointer()
                             .hover(|el| el.underline())
-                            .child("open on GitHub ↗")
+                            .child(format!("open on {} ↗", t.host.name()))
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                         "review-web",
                     )),
             );
-        let warn = logic::warning(info).map(|text| {
+        let warn = logic::warning(t.host, info).map(|text| {
             div()
                 .px(px(10.0))
                 .py(px(8.0))
@@ -187,7 +191,7 @@ impl ReviewDialog {
                 .border_color(pal.modified)
                 .child(text)
         });
-        let buttons = logic::buttons(info, empty, self.sending);
+        let buttons = logic::buttons(t.host, info, empty, self.sending);
         // Ctrl+Enter (⌘ on a Mac) approves, while Approve is on.
         let approve = buttons
             .iter()
@@ -232,7 +236,10 @@ impl ReviewDialog {
             .children(warn)
             .when(mine, |el| {
                 el.child(look::hint(
-                    "This is your own pull request, so you can only comment.",
+                    format!(
+                        "This is your own {}, so you can only comment.",
+                        t.host.request()
+                    ),
                     pal,
                 ))
             })
@@ -261,12 +268,18 @@ impl ReviewDialog {
 impl Render for ReviewDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = Palette::of(window);
+        let host = self.target.host;
         match &self.info {
-            None => look::form().child(look::hint("Asking GitHub…", pal)),
+            None => look::form().child(look::hint(format!("Asking {}…", host.name()), pal)),
             Some(Err(e)) => look::form()
                 .child(look::error(e.clone(), pal))
                 .child(look::hint(
-                    "Reviews go through the GitHub CLI. Install gh and run gh auth login.",
+                    format!(
+                        "Reviews go through the {} CLI. Install {} and run {} auth login.",
+                        host.name(),
+                        host.cli(),
+                        host.cli()
+                    ),
                     pal,
                 )),
             Some(Ok(info)) => {

@@ -1,11 +1,11 @@
-//! The GitHub section, with the clone folder: who is logged in, and
-//! where repos are cloned. Only in builds with GitHub.
+//! The Accounts section: who is logged in to each, worktrees,
+//! and where repos are cloned. A host shows only in builds with it.
 //!
 //! **Connect to GitHub…** opens `github::connect`'s login dialog. The
 //! section follows the window's `github::Hub`, so a login shows here at
-//! once.
+//! once. The GitLab part is `gitlab.rs`'s view.
 //!
-//! **Pull request worktrees** lists the worktrees made to show two pull
+//! **Worktrees** lists the worktrees made to show two pull or merge
 //! requests of one repo on one canvas, each with **Remove**, and
 //! **Remove all**. One with changes in it asks a second click.
 
@@ -17,14 +17,15 @@ use super::data::{self, GitHubStatus};
 use super::look;
 use super::{Changed, Slot};
 use crate::api;
-use crate::api::github::ListedWorktree;
+use crate::api::host::ListedWorktree;
 use crate::comments::time;
 use crate::theme::Palette;
 
 pub fn view(slot: &Slot, window: &mut Window, cx: &mut App) -> AnyView {
     let slot = slot.clone();
     let clone_dir = super::plain::view(&slot, data::GITHUB, window, cx);
-    cx.new(|cx| GitHubPanel::new(slot, clone_dir, window, cx))
+    let gitlab = super::gitlab::view(&slot, window, cx);
+    cx.new(|cx| GitHubPanel::new(slot, clone_dir, gitlab, window, cx))
         .into()
 }
 
@@ -34,6 +35,10 @@ pub struct GitHubPanel {
     error: Option<String>,
     /// The clone folder, a plain setting.
     clone_dir: AnyView,
+    /// The GitLab part.
+    gitlab: AnyView,
+    /// The build's modules, once known: a host shows only when built in.
+    features: Option<Vec<String>>,
     /// The pull requests' worktrees, once listed.
     worktrees: Option<Vec<ListedWorktree>>,
     /// Being removed, by path.
@@ -46,7 +51,13 @@ pub struct GitHubPanel {
 }
 
 impl GitHubPanel {
-    fn new(slot: Slot, clone_dir: AnyView, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        slot: Slot,
+        clone_dir: AnyView,
+        gitlab: AnyView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut subscriptions =
             vec![cx.observe_global_in::<Changed>(window, |this, _, cx| this.read(cx))];
         // A login in the dialog: who is logged in shows here.
@@ -73,6 +84,8 @@ impl GitHubPanel {
             status: None,
             error: None,
             clone_dir,
+            gitlab,
+            features: None,
             worktrees: None,
             removing: Vec::new(),
             confirm: None,
@@ -81,12 +94,34 @@ impl GitHubPanel {
         };
         this.read(cx);
         this.list_worktrees(cx);
+        this.read_features(cx);
         this
+    }
+
+    fn read_features(&mut self, cx: &mut Context<Self>) {
+        let server = self.slot.server.clone();
+        let work = cx.background_spawn(async move { api::settings::features(&server) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(features) = work.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.features = Some(features);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Whether this build has `feature`. Yes until known.
+    fn has(&self, feature: &str) -> bool {
+        self.features
+            .as_ref()
+            .is_none_or(|f| f.iter().any(|g| g == feature))
     }
 
     fn list_worktrees(&mut self, cx: &mut Context<Self>) {
         let server = self.slot.server.clone();
-        let work = cx.background_spawn(async move { api::github::pr_worktrees(&server) });
+        let work = cx.background_spawn(async move { api::host::worktrees(&server) });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -114,7 +149,7 @@ impl GitHubPanel {
         let work = cx.background_spawn(async move {
             let mut errors = Vec::new();
             for path in &paths {
-                if let Err(e) = api::github::remove_pr_worktree(&server, path, force) {
+                if let Err(e) = api::host::remove_worktree(&server, path, force) {
                     errors.push(format!("{e:#}"));
                 }
             }
@@ -133,7 +168,7 @@ impl GitHubPanel {
         .detach();
     }
 
-    /// **Pull request worktrees**: each with Remove, and Remove all.
+    /// **Worktrees**: each with Remove, and Remove all.
     fn worktrees_block(&self, pal: Palette, mono: SharedString, cx: &mut Context<Self>) -> Div {
         let busy = !self.removing.is_empty();
         let list = self.worktrees.as_deref().unwrap_or_default();
@@ -182,11 +217,11 @@ impl GitHubPanel {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(look::heading("Pull request worktrees"))
+                    .child(look::heading("Worktrees"))
                     .children(remove_all),
             )
             .child(look::hint(
-                "Made to show two pull requests of one repo on one canvas. \
+                "Made to show two pull or merge requests of one repo on one canvas. \
                  Ones not opened for 14 days go on their own.",
                 pal,
             ))
@@ -235,7 +270,7 @@ impl GitHubPanel {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(format!("{} #{}", w.repo, w.number))
+                            .child(format!("{} {}", w.repo, w.kind.mark(w.number)))
                             .when(dirty, |el| {
                                 el.child(
                                     div()
@@ -361,22 +396,25 @@ impl Render for GitHubPanel {
                         .child(div().font_family(mono.clone()).child(a.host.clone()))
                 })),
         };
+        let github = self.has("github").then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .px_4()
+                .pt_1()
+                .pb_3()
+                .child(look::heading("GitHub"))
+                .child(login)
+                .children(self.error.clone().map(|e| look::error(e, pal)))
+                .children(self.connect_button(pal).map(|b| div().flex().child(b)))
+        });
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .px_4()
-                    .pt_1()
-                    .pb_3()
-                    .child(login)
-                    .children(self.error.clone().map(|e| look::error(e, pal)))
-                    .children(self.connect_button(pal).map(|b| div().flex().child(b))),
-            )
+            .children(github)
+            .when(self.has("gitlab"), |el| el.child(self.gitlab.clone()))
             .child(self.worktrees_block(pal, mono, cx))
             .child(div().flex_1().min_h_0().child(self.clone_dir.clone()))
     }

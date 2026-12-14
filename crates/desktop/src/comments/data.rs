@@ -126,13 +126,13 @@ impl SentTo {
     }
 }
 
-/// Where a comment lives: kopling's own store, or a pull request on
-/// GitHub.
+/// Where a comment lives: kopling's own store, or a change request on a
+/// code host, like a pull request on GitHub.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Place {
     #[default]
     Kopling,
-    GitHub,
+    Host(crate::hosts::HostKind),
 }
 
 impl Place {
@@ -140,7 +140,7 @@ impl Place {
     pub fn name(self) -> &'static str {
         match self {
             Place::Kopling => "kopling",
-            Place::GitHub => "GitHub",
+            Place::Host(host) => host.name(),
         }
     }
 }

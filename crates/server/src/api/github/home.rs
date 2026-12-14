@@ -1,7 +1,7 @@
 //! The home screen: the user's GitHub repos and pull requests on every
 //! host `gh` is logged in to, which of them have a copy here, and cloning.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use axum::http::StatusCode;
@@ -11,21 +11,10 @@ use kopling_github::login;
 use serde::{Deserialize, Serialize};
 
 use crate::api::respond;
-use crate::github::clones;
-use crate::{recent, settings};
+use crate::clones;
+use crate::settings;
 
-/// Where repos are cloned: the folder the user picked last, else next to
-/// the newest recent repo, else `~/repos`.
-fn clone_dir() -> Option<PathBuf> {
-    if let Some(dir) = settings::read().clone_dir {
-        return Some(dir);
-    }
-    let next_to_recent = recent::read()
-        .into_iter()
-        .find(|p| p.is_dir())
-        .and_then(|p| p.parent().map(Path::to_path_buf));
-    next_to_recent.or_else(|| Some(std::env::home_dir()?.join("repos")))
-}
+use crate::clones::clone_dir;
 
 /// The hosts to ask. None means `gh` is missing or logged out.
 fn hosts() -> Result<Vec<String>> {

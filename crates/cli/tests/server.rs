@@ -247,6 +247,12 @@ mod desktop_diff;
 #[allow(dead_code)]
 mod graph;
 
+/// Code hosts' names: `graph.rs` and the comments' types use
+/// `crate::hosts`.
+#[path = "../../desktop/src/hosts.rs"]
+#[allow(dead_code)]
+mod hosts;
+
 /// The range picker's types. `lanes.rs` uses `crate::graph` too.
 #[path = "../../desktop/src/range/lanes.rs"]
 #[allow(dead_code)]
@@ -881,12 +887,17 @@ fn the_ui_learns_which_modules_are_built_in() {
     let server = fixture.serve(&[]);
     let features = server.get("/api/features").json();
     let github = server.get("/api/github").status;
+    let gitlab = server.get("/api/gitlab").status;
     let mut built = Vec::new();
     if cfg!(feature = "github") {
         built.push("github");
     }
+    if cfg!(feature = "gitlab") {
+        built.push("gitlab");
+    }
     assert_eq!(features, serde_json::json!(built));
     assert_eq!(github, if cfg!(feature = "github") { 200 } else { 404 });
+    assert_eq!(gitlab, if cfg!(feature = "gitlab") { 200 } else { 404 });
 }
 
 /// What `/api/lsp` answers, as the desktop app reads it.
@@ -1198,11 +1209,7 @@ fn a_pull_request_review_reads_into_the_desktop_apps_types() {
     let server = fixture.serve_with_env(&[], &[("PATH", &path)]);
 
     let body = server
-        .get(&at(
-            &fixture,
-            "github/pull-request-review-info",
-            "&number=7",
-        ))
+        .get(&at(&fixture, "host/review-info", "&number=7"))
         .body;
     let info: ReviewInfo = serde_json::from_str(&body).expect(&body);
     assert_eq!((info.number, info.viewer.as_str()), (7, "me"));
@@ -1211,7 +1218,7 @@ fn a_pull_request_review_reads_into_the_desktop_apps_types() {
     assert!(!info.up_to_date);
     assert_eq!(info.reviews[0].state, Verdict::ChangesRequested);
 
-    let body = server.get(&at(&fixture, "github/pull-requests", "")).body;
+    let body = server.get(&at(&fixture, "host/change-requests", "")).body;
     let pulls: Vec<RepoPull> = serde_json::from_str(&body).expect(&body);
     assert_eq!((pulls[0].number, pulls[0].draft), (7, true));
     assert_eq!(
@@ -1219,9 +1226,7 @@ fn a_pull_request_review_reads_into_the_desktop_apps_types() {
         ("fix", "main")
     );
 
-    let body = server
-        .get(&at(&fixture, "github/pull-request-comments", "&number=7"))
-        .body;
+    let body = server.get(&at(&fixture, "host/comments", "&number=7")).body;
     let comments: Vec<Comment> = serde_json::from_str(&body).expect(&body);
     assert_eq!(comments.len(), 2);
     let (root_c, answer) = (&comments[0], &comments[1]);
@@ -1236,7 +1241,7 @@ fn a_pull_request_review_reads_into_the_desktop_apps_types() {
     assert!(root_c.url.ends_with("discussion_r1"));
 
     let posted = server.post(
-        &at(&fixture, "github/comment-on-line", ""),
+        &at(&fixture, "host/comment-on-line", ""),
         r#"{"number":7,"comment":{"path":"lib.rs","line":1,"side":"old","body":"Gone?"}}"#,
     );
     let posted: Comment = serde_json::from_str(&posted.body).expect(&posted.body);
@@ -1244,7 +1249,7 @@ fn a_pull_request_review_reads_into_the_desktop_apps_types() {
     assert_eq!(posted.author, "me");
 
     let done = server.post(
-        &at(&fixture, "github/review-pull-request", ""),
+        &at(&fixture, "host/review", ""),
         r#"{"number":7,"verdict":"approve","body":""}"#,
     );
     let done: Done = serde_json::from_str(&done.body).expect(&done.body);

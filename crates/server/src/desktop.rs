@@ -14,8 +14,10 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 /// A pull request for the app to download and open in a tab: a click on
 /// the notification that asks for your review of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(not(feature = "github"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "github", feature = "gitlab")), allow(dead_code))]
 pub(crate) struct Pull {
+    /// Its code host: a pull request or a merge request.
+    pub(crate) kind: kopling_hosts::HostKind,
     pub(crate) host: String,
     /// Like `owner/repo`.
     pub(crate) repo: String,

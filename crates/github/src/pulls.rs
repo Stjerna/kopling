@@ -6,38 +6,22 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use git2::Repository;
-use kopling_git::actions::{NETWORK_TIMEOUT, Outcome, git, run, run_with_input};
-use kopling_git::remote::main_remote;
-use kopling_git::{DiffRange, repo_root};
-use serde::{Deserialize, Serialize};
+use kopling_git::DiffRange;
+use kopling_git::actions::{NETWORK_TIMEOUT, Outcome, run, run_with_input};
+use serde::Deserialize;
 
-use crate::reviews::{Checks, Data, GqlReviews, Login, Nodes, REVIEW_FIELDS, Review, graphql_args};
+use crate::reviews::{Data, GqlReviews, Login, Nodes, REVIEW_FIELDS, graphql_args};
 
 /// The most pull requests [`pull_requests`] lists.
 pub const MAX_PULL_REQUESTS: usize = 100;
 
 /// Where a pull request's commits are kept, so a range can name them.
-/// Outside `refs/remotes`, so `git fetch --prune` leaves them alone.
-pub(crate) const PR_REFS: &str = "refs/kopling/pr";
+pub(crate) const PR_REFS: &str = kopling_hosts::HostKind::GitHub.refs();
 
-/// An open pull request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct PullRequest {
-    pub number: u64,
-    pub title: String,
-    pub author: String,
-    /// The branch with the changes.
-    pub head: String,
-    /// The branch it would merge into.
-    pub base: String,
-    pub draft: bool,
-    pub url: String,
-    /// When it last changed, like `2026-10-24T09:30:00Z`.
-    pub updated_at: String,
-    pub reviews: Vec<Review>,
-    /// How the CI checks on its newest commit stand.
-    pub checks: Checks,
-}
+// GitHub says "pull request"; the shared layer says "change request".
+pub use kopling_hosts::{
+    ChangeRequest as PullRequest, ReviewInfo as PullRequestReviewInfo, ReviewVerdict, description,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -106,59 +90,6 @@ pub fn pull_requests(repo: &Repository) -> Result<Vec<PullRequest>> {
         .collect())
 }
 
-/// A pull request as a review needs it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct PullRequestReviewInfo {
-    pub number: u64,
-    pub title: String,
-    pub url: String,
-    pub author: String,
-    /// The branch with the changes.
-    pub head: String,
-    /// The branch it would merge into.
-    pub base: String,
-    /// `OPEN`, `CLOSED` or `MERGED`.
-    pub state: String,
-    pub draft: bool,
-    /// Who `gh` is logged in as.
-    pub viewer: String,
-    /// True when the downloaded commits are still the pull request's
-    /// newest, so a review covers all of it.
-    pub up_to_date: bool,
-    pub reviews: Vec<Review>,
-    /// How the CI checks on its newest commit stand.
-    pub checks: Checks,
-    /// Its description, in markdown, as [`description`] cleans it.
-    /// Empty when it has none.
-    pub body: String,
-}
-
-/// A pull request's description as a reader wants it: with `\n` line
-/// ends, without the `<!-- -->` notes templates leave, no runs of blank
-/// lines, and trimmed. Empty when nothing else was written.
-pub fn description(body: &str) -> String {
-    let mut rest = body.replace("\r\n", "\n");
-    let mut out = String::new();
-    while let Some(start) = rest.find("<!--") {
-        out.push_str(&rest[..start]);
-        rest = match rest[start..].find("-->") {
-            Some(end) => rest[start + end + 3..].to_string(),
-            // Never closed: GitHub hides the rest too.
-            None => String::new(),
-        };
-    }
-    out.push_str(&rest);
-    let mut lines: Vec<&str> = Vec::new();
-    for line in out.lines() {
-        let blank = line.trim().is_empty();
-        if blank && lines.last().is_none_or(|l| l.trim().is_empty()) {
-            continue;
-        }
-        lines.push(if blank { "" } else { line.trim_end() });
-    }
-    lines.join("\n").trim().to_string()
-}
-
 #[derive(Deserialize)]
 struct GqlViewed {
     viewer: Login,
@@ -186,16 +117,6 @@ struct GqlPullRequestView {
     body: String,
     #[serde(flatten)]
     reviews: GqlReviews,
-}
-
-/// What a review says. GitHub has no "reject": asking for changes is the
-/// closest, and it blocks merging where reviews are required.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReviewVerdict {
-    Approve,
-    RequestChanges,
-    Comment,
 }
 
 /// Pull request `number` from GitHub, with who is logged in, its reviews,
@@ -290,11 +211,7 @@ pub fn review_pull_request(
 
 /// The commit pull request `number` was at when it was downloaded.
 pub(crate) fn downloaded_head(repo: &Repository, number: u64) -> Result<String> {
-    let pr_ref = format!("{PR_REFS}/{number}");
-    let id = repo
-        .refname_to_id(&pr_ref)
-        .with_context(|| format!("#{number} is not downloaded. Open it from the list first."))?;
-    Ok(id.to_string())
+    kopling_hosts::git::downloaded_head(repo, &format!("{PR_REFS}/{number}"), &format!("#{number}"))
 }
 
 /// The main remote, as `gh` names it.
@@ -308,21 +225,11 @@ pub(crate) struct GitHubRepo {
 
 impl GitHubRepo {
     pub(crate) fn of(repo: &Repository) -> Result<GitHubRepo> {
-        let root = repo_root(repo)?;
-        let Some(remote) = main_remote(repo)? else {
-            bail!("this repo has no remotes");
-        };
-        let Some(url) = remote.web_url else {
-            bail!("{} is not on a website", remote.name);
-        };
-        let rest = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
-        let Some((host, path)) = rest.split_once('/') else {
-            bail!("{url} names no repo");
-        };
+        let site = kopling_hosts::git::Site::of(repo)?;
         Ok(GitHubRepo {
-            root,
-            host: host.to_string(),
-            path: path.to_string(),
+            root: site.root,
+            host: site.host,
+            path: site.path,
         })
     }
 
@@ -373,58 +280,24 @@ pub(crate) fn logged(args: &[&str], result: Result<String>) -> Result<String> {
 /// remote, and returns the range with its changes: from where it split off
 /// `base` to its last commit. Works for pull requests from forks too.
 pub fn open_pull_request(repo: &Repository, number: u64, base: &str) -> Result<DiffRange> {
-    let root = repo_root(repo)?;
-    let Some(remote) = main_remote(repo)? else {
-        bail!("this repo has no remotes");
-    };
-    if base.starts_with('-') || !git2::Reference::is_valid_name(&format!("refs/heads/{base}")) {
-        bail!("not a branch name: {base}");
-    }
-    let pr_ref = format!("{PR_REFS}/{number}");
-    let base_ref = format!("refs/remotes/{}/{base}", remote.name);
-    git(
-        &root,
-        &[
-            "fetch",
-            "--no-tags",
-            &remote.name,
-            &format!("+refs/pull/{number}/head:{pr_ref}"),
-            &format!("+refs/heads/{base}:{base_ref}"),
-        ],
-        NETWORK_TIMEOUT,
-    )?;
-    let repo = Repository::open(&root)?;
-    let head = repo.refname_to_id(&pr_ref)?;
-    let fork = repo
-        .merge_base(repo.refname_to_id(&base_ref)?, head)
-        .with_context(|| format!("#{number} and {base} share no history"))?;
-    let short = repo.find_object(fork, None)?.short_id()?;
-    Ok(DiffRange::Refs {
-        from: short.as_str().unwrap_or_default().to_string(),
-        to: pr_ref,
-    })
+    kopling_hosts::git::download(
+        repo,
+        &format!("refs/pull/{number}/head"),
+        &format!("{PR_REFS}/{number}"),
+        base,
+        &format!("#{number}"),
+    )
 }
 
 /// True when pull request `number` has commits on the main remote that
 /// were not downloaded yet. Asks the remote, without downloading anything.
 pub fn pull_request_moved(repo: &Repository, number: u64) -> Result<bool> {
-    let root = repo_root(repo)?;
-    let Some(remote) = main_remote(repo)? else {
-        bail!("this repo has no remotes");
-    };
-    let out = git(
-        &root,
-        &[
-            "ls-remote",
-            &remote.name,
-            &format!("refs/pull/{number}/head"),
-        ],
-        NETWORK_TIMEOUT,
-    )?;
-    let Some(newest) = out.split_whitespace().next() else {
-        return Ok(false);
-    };
-    Ok(newest != downloaded_head(repo, number)?)
+    kopling_hosts::git::moved(
+        repo,
+        &format!("refs/pull/{number}/head"),
+        &format!("{PR_REFS}/{number}"),
+        &format!("#{number}"),
+    )
 }
 
 /// Downloads pull request `number` again when new commits were pushed to
@@ -453,35 +326,4 @@ pub fn pull_request_base(repo: &Repository, number: u64) -> Result<String> {
         ".baseRefName",
     ])?;
     Ok(base.trim().to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::description;
-
-    #[test]
-    fn a_description_loses_template_notes_and_extra_blank_lines() {
-        let body = "<!-- Say what it does -->\r\n## What\r\n\r\n\r\nFixes the login.  \r\n<!-- Link the issue -->\r\n\r\nCloses #4";
-        assert_eq!(
-            description(body),
-            "## What\n\nFixes the login.\n\nCloses #4"
-        );
-    }
-
-    #[test]
-    fn a_template_left_as_it_is_is_no_description() {
-        assert_eq!(
-            description("<!-- Say what it does -->\n\n<!-- Why -->\n"),
-            ""
-        );
-        assert_eq!(description(""), "");
-    }
-
-    #[test]
-    fn a_note_never_closed_hides_the_rest() {
-        assert_eq!(
-            description("Fixes it.\n<!-- never closed\nhidden"),
-            "Fixes it."
-        );
-    }
 }

@@ -6,7 +6,7 @@ exclude = ["crates/desktop"]
 resolver = "3"
 
 [workspace.package]
-version = "0.50.0"
+version = "0.51.0"
 edition = "2024"
 license = "FSL-1.1-ALv2"
 publish = false
@@ -25,7 +25,9 @@ kopling-dirs = { path = "crates/dirs" }
 kopling-fetch = { path = "crates/fetch" }
 kopling-git = { path = "crates/git" }
 kopling-github = { path = "crates/github" }
+kopling-gitlab = { path = "crates/gitlab" }
 kopling-graph = { path = "crates/graph" }
+kopling-hosts = { path = "crates/hosts" }
 kopling-layout = { path = "crates/layout" }
 kopling-log = { path = "crates/log" }
 kopling-lsp = { path = "crates/lsp" }

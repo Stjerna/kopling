@@ -4,7 +4,7 @@
 
 pub mod comments;
 pub mod home;
+pub mod host;
 pub mod login;
 pub mod pulls;
 pub mod reviews;
-pub mod worktrees;

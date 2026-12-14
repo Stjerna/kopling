@@ -1,17 +1,16 @@
-//! What a comment does once written: sending it to the agent or GitHub,
+//! What a comment does once written: sending it to the agent or the code host,
 //! replies, reactions, resolving and deleting.
 
 use super::*;
 
 impl DiffPanel {
     /// Sends what is written: the new comment to the tab's agent, or to
-    /// GitHub when there's none to go to, and the answer to its thread's
-    /// place. Ctrl+Enter.
+    /// the code host when there's none to go to, and the answer to its
+    /// thread's place. Ctrl+Enter.
     pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let place = if self.comments.agents.on {
-            Place::Kopling
-        } else {
-            Place::GitHub
+        let place = match self.comments.host {
+            Some(host) if !self.comments.agents.on => Place::Host(host),
+            _ => Place::Kopling,
         };
         self.send_to(place, window, cx);
     }
@@ -30,7 +29,7 @@ impl DiffPanel {
             .model
             .read(cx)
             .review_target(&self.repo)
-            .map(|t| t.number);
+            .map(|t| (t.host, t.number));
         let Some(form) = &self.comments.form else {
             return;
         };
@@ -106,14 +105,14 @@ impl DiffPanel {
                 return api::agents::send(&server, &repo, &to, &writ).map(|_| None);
             }
             match (writing, place, number) {
-                (Writing::New(at), Place::GitHub, Some(n)) => {
-                    api::github::comment_on_line(&server, &repo, n, &path, at, &body).map(Some)
+                (Writing::New(at), Place::Host(_), Some((host, n))) => {
+                    api::host::comment_on_line(&server, &repo, host, n, &path, at, &body).map(Some)
                 }
-                (Writing::Reply(to), Place::GitHub, Some(n)) => {
-                    api::github::reply_to_comment(&server, &repo, n, to, &body).map(Some)
+                (Writing::Reply(to), Place::Host(_), Some((host, n))) => {
+                    api::host::reply_to_comment(&server, &repo, host, n, to, &body).map(Some)
                 }
-                (_, Place::GitHub, None) => {
-                    anyhow::bail!("this pull request can't take comments from here now")
+                (_, Place::Host(host), None) => {
+                    anyhow::bail!("this {} can't take comments from here now", host.request())
                 }
                 (Writing::New(at), _, _) => {
                     api::comments::add(&server, &repo, &range, &path, at, &body).map(|_| None)
@@ -184,8 +183,8 @@ impl DiffPanel {
         self.relay_comments(cx);
     }
 
-    /// Adds the user's `kind` reaction to comment `id` on GitHub, or
-    /// takes it back. A failure shows under the thread.
+    /// Adds the user's `kind` reaction to comment `id` on the code host,
+    /// or takes it back. A failure shows under the thread.
     pub(super) fn react(
         &mut self,
         root: u64,
@@ -200,10 +199,15 @@ impl DiffPanel {
             return;
         }
         ui.errors.remove(&root);
+        let number = self
+            .model
+            .read(cx)
+            .review_target(&self.repo)
+            .map_or(0, |t| t.number);
         let (server, repo) = (self.server.clone(), self.repo.clone());
         let r = repo.clone();
         let work =
-            cx.background_spawn(async move { api::github::react(&server, &r, id, kind, on) });
+            cx.background_spawn(async move { api::host::react(&server, &r, number, id, kind, on) });
         let model = self.model.clone();
         cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -236,7 +240,7 @@ impl DiffPanel {
     }
 
     /// Shows the thread that starts with `root` resolved, or open again:
-    /// kopling's through the server, GitHub's on its pull request. A
+    /// kopling's through the server, a code host's on its change request. A
     /// failure shows under the thread.
     pub(super) fn resolve(&mut self, root: u64, resolved: bool, cx: &mut Context<Self>) {
         self.comments.ui.shown.remove(&root);
@@ -244,16 +248,20 @@ impl DiffPanel {
             self.on_thread(root, move |s| api::comments::resolve(s, root, resolved), cx);
             return;
         }
-        // GitHub: the pull request the repo shows, as `send_to`.
+        // A code host: the change request the repo shows, as `send_to`.
         let Some(number) = self
             .model
             .read(cx)
             .review_target(&self.repo)
             .map(|t| t.number)
         else {
+            let words = match self.place_of(root) {
+                Place::Host(host) => host.request(),
+                Place::Kopling => "change request",
+            };
             self.comments.ui.errors.insert(
                 root,
-                "this pull request can't take changes from here now".into(),
+                format!("this {words} can't take changes from here now"),
             );
             self.relay_comments(cx);
             return;
@@ -266,7 +274,7 @@ impl DiffPanel {
         let (server, repo) = (self.server.clone(), self.repo.clone());
         let r = repo.clone();
         let work = cx.background_spawn(async move {
-            api::github::resolve_thread(&server, &r, number, root, resolved)
+            api::host::resolve_thread(&server, &r, number, root, resolved)
         });
         let model = self.model.clone();
         cx.spawn(async move |this, cx| {

@@ -1,4 +1,5 @@
-//! Which GitHub repos have a copy on this computer, for the home screen.
+//! Which repos on a code host (GitHub, GitLab) have a copy on this
+//! computer, for the home screen.
 //! Every repo a page opens is kept in a list, so it is found again later.
 //! Repos still missing are looked for in the home folder.
 
@@ -11,6 +12,24 @@ use kopling_git::remote::main_remote;
 
 /// Repos kept in the list. Old ones drop off.
 const MAX: usize = 200;
+
+/// Where repos are cloned: the folder the user picked last, else next to
+/// the newest recent repo that isn't a worktree kopling made, else
+/// `~/repos`.
+pub fn clone_dir() -> Option<PathBuf> {
+    if let Some(dir) = crate::settings::read().clone_dir {
+        return Some(dir);
+    }
+    // Not next to a change request's worktree: those live in kopling's
+    // own folder.
+    let worktrees = kopling_dirs::data_dir().map(|d| d.join("pr-worktrees"));
+    let next_to_recent = crate::recent::read()
+        .into_iter()
+        .filter(|p| !worktrees.as_ref().is_some_and(|w| p.starts_with(w)))
+        .find(|p| p.is_dir())
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    next_to_recent.or_else(|| Some(std::env::home_dir()?.join("repos")))
+}
 
 fn clones_file() -> Option<PathBuf> {
     Some(kopling_dirs::state_dir()?.join("clones.json"))

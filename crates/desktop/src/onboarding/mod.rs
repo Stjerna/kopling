@@ -259,7 +259,7 @@ impl Onboarding {
                         ),
                     ),
                 )
-                .child(look::hint("Or connect later in Settings › GitHub.", pal))
+                .child(look::hint("Or connect later in Settings › Accounts.", pal))
                 .into_any_element(),
             Step::Agents => div().child(self.agents.clone()).into_any_element(),
             Step::Done => div()

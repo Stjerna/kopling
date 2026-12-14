@@ -156,6 +156,7 @@ mod tests {
     #[test]
     fn a_click_on_a_review_request_opens_its_pull_request() {
         let pull = Pull {
+            kind: Default::default(),
             host: "github.com".into(),
             repo: "me/app".into(),
             number: 42,

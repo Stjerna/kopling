@@ -7,12 +7,12 @@
 //! Today it downloads the pull request into its repo's copy
 //! (`/api/github/open-pull-request`, which fetches `refs/pull/N/head` to
 //! `refs/kopling/pr/N`), and opens that repo on the range it gives. The
-//! top bar then says "PR #7" (`DiffRange::pr_number`).
+//! top bar then says "PR #7" (`DiffRange::change_request`).
 //!
 //! For `github-review`: the canvas side of a pull request (the Review
 //! button, line comments, live refresh with `logic::range_after_refresh`
-//! and `api::github::refresh_pull_request`) starts from a tab whose range
-//! has a `pr_number()`. The range drawer's Pull requests tab can call
+//! and `api::host::refresh`) starts from a tab whose range
+//! has a `change_number()`. The range drawer's Pull requests tab can call
 //! [`pull_request`] too.
 
 use gpui_kit::*;
@@ -31,7 +31,7 @@ pub fn download(
     cx: &App,
 ) -> Task<anyhow::Result<DiffRange>> {
     let (server, local) = (server.clone(), local.to_string());
-    cx.background_spawn(async move { api::github::open_pull_request(&server, &local, number) })
+    cx.background_spawn(async move { api::host::open(&server, &local, number) })
 }
 
 /// Downloads pull request `number` into the repo at `local` and checks
@@ -45,7 +45,7 @@ pub fn download_worktree(
 ) -> Task<anyhow::Result<(String, DiffRange)>> {
     let (server, local) = (server.clone(), local.to_string());
     cx.background_spawn(async move {
-        api::github::pull_request_worktree(&server, &local, number).map(|w| (w.path, w.range))
+        api::host::worktree(&server, &local, number).map(|w| (w.path, w.range))
     })
 }
 
@@ -63,7 +63,14 @@ pub fn repo(local: String, window: &mut Window, cx: &mut App) {
 /// Asks to clone `repo` from `host`, for a pull request with no copy
 /// here, then runs `then` with the clone's folder. The lists load again
 /// after it, as after a clone from them: they say it is cloned now.
-pub fn clone_then(host: String, repo: String, then: OnCloned, window: &mut Window, cx: &mut App) {
+pub fn clone_then(
+    kind: crate::hosts::HostKind,
+    host: String,
+    repo: String,
+    then: OnCloned,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let Some(hub) = hub(cx) else {
         return;
     };
@@ -73,5 +80,5 @@ pub fn clone_then(host: String, repo: String, then: OnCloned, window: &mut Windo
         }
         then(path, window, cx);
     });
-    hub.update(cx, |h, cx| h.show_clone(host, repo, then, window, cx));
+    hub.update(cx, |h, cx| h.show_clone(kind, host, repo, then, window, cx));
 }

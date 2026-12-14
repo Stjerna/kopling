@@ -190,6 +190,7 @@ mod tests {
 
     fn pull() -> Pull {
         Pull {
+            kind: kopling_hosts::HostKind::GitHub,
             host: "github.com".into(),
             repo: "me/app".into(),
             number: 42,
@@ -211,7 +212,7 @@ mod tests {
         assert_eq!(name, "notify");
         assert_eq!(
             notify["pull"],
-            json!({"host": "github.com", "repo": "me/app", "number": 42})
+            json!({"kind": "github", "host": "github.com", "repo": "me/app", "number": 42})
         );
         assert_eq!(notify["repo"], "/a");
     }

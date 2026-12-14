@@ -87,9 +87,12 @@ pub struct Review {
     pub outdated: bool,
 }
 
-/// An open pull request on the home screen.
+/// An open pull request on the home screen, or a merge request.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct PullRequest {
+    /// The code host it is on.
+    #[serde(default)]
+    pub kind: crate::hosts::HostKind,
     pub host: String,
     /// Like `owner/repo`.
     pub repo: String,
@@ -177,6 +180,9 @@ pub struct Author {
 /// A repo on GitHub, from `/api/github/home/repos`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Repo {
+    /// The code host it is on.
+    #[serde(default)]
+    pub kind: crate::hosts::HostKind,
     pub host: String,
     /// Like `owner/repo`.
     pub repo: String,

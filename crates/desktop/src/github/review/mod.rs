@@ -34,6 +34,7 @@ use crate::api;
 use crate::comments::data::{Comment, ReactionKind, Thread};
 use crate::comments::place::{PanelThread, threads};
 use crate::graph::DiffRange;
+use crate::hosts::HostKind;
 use crate::repo::model::{Dialog, Model};
 use crate::theme::Palette;
 use crate::widgets::spot;
@@ -71,6 +72,8 @@ pub struct State {
     key: String,
     /// Hears a new login, which may make a pull request reviewable.
     hub: Option<Subscription>,
+    /// Watches GitLab's logins too, for merge requests.
+    gitlab_hub: Option<Subscription>,
     /// Asks GitHub again now and then, while the targets stay.
     _ticks: Option<Task<()>>,
 }
@@ -85,7 +88,14 @@ impl Model {
         if self.github_review.hub.is_none() {
             self.github_review.hub = Some(cx.observe(&hub, |m, _, cx| m.sync_review(cx)));
         }
+        let gitlab = crate::gitlab::hub(cx);
+        if self.github_review.gitlab_hub.is_none()
+            && let Some(gitlab) = &gitlab
+        {
+            self.github_review.gitlab_hub = Some(cx.observe(gitlab, |m, _, cx| m.sync_review(cx)));
+        }
         let status = hub.read(cx).status.clone();
+        let gitlab_status = gitlab.and_then(|g| g.read(cx).status.clone());
         let repos: Vec<RepoOn> = self
             .repos
             .iter()
@@ -103,7 +113,10 @@ impl Model {
         let colors = REPO_COLORS;
         let targets = logic::targets(
             &repos,
-            |host| Some(status.as_ref()?.account_on(host)?.login.clone()),
+            |kind, host| match kind {
+                HostKind::GitHub => Some(status.as_ref()?.account_on(host)?.login.clone()),
+                HostKind::GitLab => Some(gitlab_status.as_ref()?.account_on(host)?.login.clone()),
+            },
             colors,
         );
         let key: Vec<String> = targets.iter().map(Target::key).collect();
@@ -149,8 +162,8 @@ impl Model {
         for t in self.github_review.targets.iter().cloned() {
             let server = self.server.clone();
             let (repo, number) = (t.repo.clone(), t.number);
-            let work = cx
-                .background_spawn(async move { api::github::review_info(&server, &repo, number) });
+            let work =
+                cx.background_spawn(async move { api::host::review_info(&server, &repo, number) });
             cx.spawn(async move |this, cx| {
                 // An error, like being offline, keeps what shows.
                 let Ok(info) = work.await else { return };
@@ -172,9 +185,9 @@ impl Model {
             let key = t.key();
             let before = self.github_review.posted.get(&key).map_or(0, Vec::len);
             let server = self.server.clone();
-            let (repo, number) = (t.repo.clone(), t.number);
-            let work =
-                cx.background_spawn(async move { api::github::comments(&server, &repo, number) });
+            let (repo, host, number) = (t.repo.clone(), t.host, t.number);
+            let work = cx
+                .background_spawn(async move { api::host::comments(&server, &repo, host, number) });
             cx.spawn(async move |this, cx| {
                 let Ok(loaded) = work.await else { return };
                 let _ = this.update(cx, |m, cx| {
@@ -204,9 +217,8 @@ impl Model {
         for t in self.github_review.targets.iter().cloned() {
             let server = self.server.clone();
             let (repo, number) = (t.repo.clone(), t.number);
-            let work = cx.background_spawn(async move {
-                api::github::refresh_pull_request(&server, &repo, number)
-            });
+            let work =
+                cx.background_spawn(async move { api::host::refresh(&server, &repo, number) });
             cx.spawn(async move |this, cx| {
                 let Ok(next) = work.await else { return };
                 let _ = this.update(cx, |m, cx| {
@@ -217,7 +229,7 @@ impl Model {
                     let Some(now) = m.repos.get(t.index).and_then(|r| r.range.clone()) else {
                         return;
                     };
-                    if now.pr_number() != Some(t.number) {
+                    if now.change_number() != Some(t.number) {
                         return;
                     }
                     if let Some(moved) = super::logic::range_after_refresh(&now, next.as_ref()) {
@@ -507,6 +519,7 @@ pub fn button(model: &Entity<Model>, pal: Palette, cx: &App) -> Option<AnyElemen
     let r = &m.github_review;
     let targets = r.targets.clone();
     let first = targets.first()?;
+    let request = first.host.request();
     let several = targets.len() > 1;
     let look = |el: Stateful<Div>| {
         el.flex()
@@ -549,25 +562,33 @@ pub fn button(model: &Entity<Model>, pal: Palette, cx: &App) -> Option<AnyElemen
                     .justify_center()
                     .child(count.to_string()),
             )
-            .tooltip(|window, cx| {
+            .tooltip(move |window, cx| {
                 let hint = crate::shortcuts::hint(cx, "review");
-                Tooltip::new(format!("Pick a pull request to review{hint}")).build(window, cx)
+                Tooltip::new(format!("Pick a {request} to review{hint}")).build(window, cx)
             })
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 open.update(cx, |m, cx| m.toggle_review_picker(cx))
             })
     } else {
-        let title: SharedString = format!(
-            "Approve {} #{}, ask for changes, or comment",
-            first.name, first.number
-        )
+        let title: SharedString = match first.host {
+            HostKind::GitHub => format!(
+                "Approve {} {}, ask for changes, or comment",
+                first.name,
+                first.host.mark(first.number)
+            ),
+            HostKind::GitLab => format!(
+                "Approve {} {}, or comment",
+                first.name,
+                first.host.mark(first.number)
+            ),
+        }
         .into();
         look(div().id("review"))
             .when(first.color.is_some(), |el| {
                 el.child(repo_label(first, pal, true))
             })
             .child(icon())
-            .child(format!("#{}", first.number))
+            .child(first.host.mark(first.number))
             .children(r.infos.get(&first.key()).map(|i| marks(first, i, pal)))
             .tooltip(move |window, cx| {
                 let hint = crate::shortcuts::hint(cx, "review");
@@ -620,7 +641,7 @@ fn picker(
                         div()
                             .flex_none()
                             .text_color(pal.muted)
-                            .child(format!("#{}", t.number)),
+                            .child(t.host.mark(t.number)),
                     )
                     .children(info.map(|i| marks(t, i, pal))),
             )
@@ -637,7 +658,8 @@ fn picker(
                 let url = info.url.clone();
                 let head = info.head.clone();
                 let checks = info.checks;
-                row.context_menu(move |menu, _, _| look::pr_menu(menu, &url, &head, checks))
+                let host = t.host;
+                row.context_menu(move |menu, _, _| look::pr_menu(menu, host, &url, &head, checks))
             }
             None => row.context_menu(move |menu, _, _| menu.label("Loading…")),
         };
@@ -667,7 +689,10 @@ fn picker(
                         .pt(px(6.0))
                         .pb(px(4.0))
                         .text_color(pal.muted)
-                        .child("Which pull request?"),
+                        .child(format!(
+                            "Which {}?",
+                            targets.first().map_or("one", |t| t.host.request())
+                        )),
                 )
                 .children(rows),
         ),

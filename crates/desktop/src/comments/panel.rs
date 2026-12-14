@@ -263,7 +263,7 @@ impl CommentsPanel {
             }
             match root.url.is_empty() {
                 true => menu,
-                false => menu.link("Open on GitHub", root.url.clone()),
+                false => menu.link(format!("Open on {}", root.place.name()), root.url.clone()),
             }
         }
     }

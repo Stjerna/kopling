@@ -15,6 +15,8 @@ pub use state::Config;
 mod agents;
 mod api;
 mod background;
+#[cfg(any(feature = "github", feature = "gitlab"))]
+mod clones;
 mod desktop;
 mod editor;
 #[cfg(feature = "github")]
@@ -144,6 +146,8 @@ pub async fn run(config: Config, on_ready: impl FnOnce(&str)) -> Result<()> {
         installs: Mutex::new(HashMap::new()),
         #[cfg(feature = "github")]
         github: Default::default(),
+        #[cfg(feature = "gitlab")]
+        gitlab_login: Default::default(),
         agents: agents::Agents::new(kopling_agents::Hosts::find()),
         config,
     });
