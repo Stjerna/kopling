@@ -102,3 +102,19 @@ fn ready_says_when_the_reviewer_turned_it_off() {
     let said = run(&fixture, &["ready"]);
     assert!(said.contains("turned these notifications off"), "{said}");
 }
+
+#[test]
+fn ready_opens_a_tab_in_the_app_when_the_settings_ask() {
+    let fixture = Fixture::with(&[("lib.rs", "pub fn helper() {}\n")]);
+    fixture.settings(r#"{"port":0,"ready_opens_tab":true}"#);
+    let _stop = Stopper(&fixture);
+    let server = start(&fixture);
+    let mut app = server.desktop();
+
+    let said = run(&fixture, &["ready", "-m", "Look at helper first"]);
+    assert!(said.starts_with("Told the reviewer"), "{said}");
+    let open: serde_json::Value = serde_json::from_str(&app.next("open")).unwrap();
+    let repos = open["repos"].as_array().unwrap();
+    assert_eq!(repos.len(), 1);
+    assert!(!open["pick"].as_bool().unwrap());
+}

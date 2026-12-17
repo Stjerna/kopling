@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+use super::links::Definition;
 use crate::graph::{Edge, FileNode, LineKind};
 
 /// What the diff did to the line a use is on.
@@ -185,6 +186,35 @@ pub fn uses_of(
         .collect();
     sort(&mut places, here);
     places
+}
+
+/// The places that serve an API call, each with where ⌘+click goes: in
+/// the diff first, then by path and line. A server whose line wasn't
+/// found shows at line 1, and opens at the top.
+pub fn server_places(
+    files: &[Arc<FileNode>],
+    servers: Vec<Definition>,
+) -> Vec<(Place, Definition)> {
+    let lines = Lines::of(files);
+    let mut out: Vec<(Place, Definition)> = servers
+        .into_iter()
+        .map(|def| {
+            let at = def.line.unwrap_or(1);
+            let (change, text) = lines.at(&def.path, at);
+            let place = Place {
+                path: def.path.clone(),
+                line: at,
+                change,
+                text,
+                confirmed: def.confirmed,
+            };
+            (place, def)
+        })
+        .collect();
+    out.sort_by(|(a, _), (b, _)| {
+        (!a.in_diff(), &a.path, a.line).cmp(&(!b.in_diff(), &b.path, b.line))
+    });
+    out
 }
 
 /// Adds what a language server found: `refs` are canvas paths and lines.
@@ -391,6 +421,45 @@ mod tests {
         ])];
         let edges = vec![edge("a.rs", "lib.rs", "charge", &[4, 40], true)];
         (vec![Arc::new(lib), Arc::new(a)], edges)
+    }
+
+    #[test]
+    fn servers_of_an_api_call_list_the_diff_first_with_their_code() {
+        let mut bff = file("bff/Orders.java");
+        bff.hunks = vec![hunk(vec![line(
+            LineKind::Added,
+            None,
+            Some(40),
+            "public Order getOrder() {",
+        )])];
+        let files = vec![Arc::new(bff)];
+        let def = |path: &str, line: Option<u32>| Definition {
+            path: path.into(),
+            name: "getOrder".into(),
+            line,
+            confirmed: true,
+            operation: Some("GET /orders/{id}".into()),
+        };
+        let found = server_places(
+            &files,
+            vec![
+                def("core/Orders.kt", None),
+                def("bff/Orders.java", Some(40)),
+            ],
+        );
+        assert_eq!(
+            at(&found.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()),
+            [
+                ("bff/Orders.java", 40, Change::Added, true),
+                ("core/Orders.kt", 1, Change::Outside, true),
+            ]
+        );
+        assert_eq!(
+            found[0].0.text.as_deref(),
+            Some("public Order getOrder() {")
+        );
+        // Where each goes keeps its own line: none opens at the top.
+        assert_eq!(found[1].1.line, None);
     }
 
     #[test]

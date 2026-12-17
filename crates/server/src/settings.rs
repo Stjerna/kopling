@@ -57,6 +57,11 @@ pub struct Settings {
     /// keep their default. The page knows the actions and checks the keys.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub keys: Keys,
+    /// When an agent says its change is ready for review, the desktop
+    /// app opens it in a tab, in place of the notification. Off unless
+    /// true. Without the app running, the notification shows as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready_opens_tab: Option<bool>,
     /// Which system notifications the server sends. Left out, only
     /// review requests: see `notify::Kind::on_by_default`. The Settings
     /// dialog sets each, as `notifications.reply` and so on.
@@ -338,6 +343,12 @@ pub const PLAIN: &[Plain] = &[
     Plain {
         key: "notifications.ready",
         default: || Value::from(true),
+        restart: false,
+        tidy: Ok,
+    },
+    Plain {
+        key: "ready_opens_tab",
+        default: || Value::from(false),
         restart: false,
         tidy: Ok,
     },

@@ -79,8 +79,16 @@ impl DiffPanel {
             lines: def.line.into_iter().collect(),
             side: Some(Side::New),
         });
-        let step = self.model.read(cx).step_id();
-        let range = self.range.clone();
+        let model = self.model.read(cx);
+        let step = model.step_id();
+        let mut range = self.range.clone();
+        // The file may be in another repo, like the code that serves an
+        // API call: it loads from there.
+        if let Some(at) = model.at(&def.path) {
+            self.key = model.repo_at(at.index).key.clone();
+            self.repo = at.repo;
+            range = at.range;
+        }
         self.show_outside(Outside::visit(&def.path, def.line), range, step, cx);
         cx.notify();
     }
@@ -339,6 +347,7 @@ impl DiffPanel {
                 name: String::new(),
                 line: o.lines.keys().next().copied(),
                 confirmed: true,
+                operation: None,
             });
             cx.notify();
             return;
@@ -348,13 +357,31 @@ impl DiffPanel {
 
     /// Ctrl+click on a name: to where it is defined. In this file when
     /// the line shows, else as a jump.
-    pub(super) fn follow(&mut self, def: Definition, cx: &mut Context<Self>) {
+    ///
+    /// An API call goes to the code that serves it, in any repo. When
+    /// several places serve it, a list of them opens `at` instead.
+    pub(super) fn follow(&mut self, def: Definition, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(file) = self.file.clone() else {
             return;
         };
+        if let Some(op) = &def.operation {
+            let mut servers = links::servers(&self.links.outgoing, file.path(), op);
+            if servers.len() > 1 {
+                self.open_servers(&def.name, servers, at, cx);
+                return;
+            }
+            if let Some(one) = servers.pop() {
+                return self.go_to_def(one, &file, cx);
+            }
+        }
+        self.go_to_def(def, &file, cx);
+    }
+
+    /// Goes to `def`, from `file`.
+    pub(super) fn go_to_def(&mut self, def: Definition, file: &FileNode, cx: &mut Context<Self>) {
         if def.path == file.path()
             && let Some(line) = def.line
-            && let Some(at) = data::find_span(&self.body.rows, Side::of(&file), line, line)
+            && let Some(at) = data::find_span(&self.body.rows, Side::of(file), line, line)
         {
             self.flash_rows(vec![at], cx);
             return;

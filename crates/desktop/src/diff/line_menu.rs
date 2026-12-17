@@ -59,13 +59,14 @@ impl DiffPanel {
         let mut menu = menu;
         if let Some(name) = self.pressed_name.clone().filter(|n| n.at == at) {
             let label = match &name.def {
+                Some(def) if def.operation.is_some() => format!("Go to handler of {}", def.name),
                 Some(_) => format!("Go to definition of {}", name.name),
                 None => format!("Find uses of {}", name.name),
             };
             menu = menu.item(
                 PopupMenuItem::new(label).on_click(on(Box::new(move |p, _, cx| {
                     match name.def.clone() {
-                        Some(def) => p.follow(def, cx),
+                        Some(def) => p.follow(def, name.at, cx),
                         None => p.open_uses(name.name.clone(), name.line, name.at, cx),
                     }
                 }))),

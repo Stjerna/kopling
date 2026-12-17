@@ -82,7 +82,13 @@ impl DiffPanel {
             self.body = match file.note() {
                 Some(note) => Body::note(note),
                 None => {
-                    let rows = data::rows(&file);
+                    let rows = match self.has_whole() {
+                        true => {
+                            let lines = self.around_lines(&file, cx);
+                            expand::rows(&file, lines.as_deref().map(|l| &l[..]), &self.expand)
+                        }
+                        false => data::rows(&file),
+                    };
                     let rows = if self.findings {
                         rows
                     } else {
@@ -96,6 +102,81 @@ impl DiffPanel {
             self.show_pending(cx);
         }
         cx.notify();
+    }
+
+    /// The open file's lines, for the lines around its hunks. Until they
+    /// have loaded, `None`, and they load, and the rows are worked out
+    /// again once they come.
+    fn around_lines(
+        &mut self,
+        file: &Arc<FileNode>,
+        cx: &mut Context<Self>,
+    ) -> Option<Arc<Vec<data::WholeLine>>> {
+        let step = self.model.read(cx).step_id();
+        if let Some(a) = &self.around
+            && Arc::ptr_eq(&a.file, file)
+            && a.range == self.range
+            && a.step == step
+        {
+            return Some(a.lines.clone());
+        }
+        if self
+            .around_loading
+            .as_ref()
+            .is_some_and(|(f, _)| Arc::ptr_eq(f, file))
+        {
+            return None;
+        }
+        let (server, repo, range) = (self.server.clone(), self.repo.clone(), self.range.clone());
+        let own = self.own(file.path()).to_string();
+        let file = file.clone();
+        let work = cx.background_spawn({
+            let (range, step) = (range.clone(), step.clone());
+            async move { api::graph::whole_file(&server, &repo, &range, step.as_deref(), &own) }
+        });
+        let task = cx.spawn({
+            let file = file.clone();
+            async move |this, cx| {
+                let result = work.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.around_loading = None;
+                    match result {
+                        Ok(lines) if this.file.as_ref().is_some_and(|f| Arc::ptr_eq(f, &file)) => {
+                            this.around = Some(Around {
+                                file,
+                                range,
+                                step,
+                                lines: Arc::new(lines),
+                            });
+                            if !this.shows_whole() {
+                                let anchor = this.anchor();
+                                this.refresh(true, anchor, cx);
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            kopling_log::warn!("couldn't load the lines around the diff: {e:#}")
+                        }
+                    }
+                });
+            }
+        });
+        self.around_loading = Some((file, task));
+        None
+    }
+
+    /// Shows more of the lines the diff hides between hunk `after` and
+    /// hunk `before`.
+    pub(super) fn show_hidden(
+        &mut self,
+        after: Option<usize>,
+        before: Option<usize>,
+        way: expand::Way,
+        cx: &mut Context<Self>,
+    ) {
+        self.expand.more(after, before, way);
+        // The scroll stays: the new lines show where the clicked row was.
+        self.refresh(true, None, cx);
     }
 
     /// Asks the server for the whole file, and shows it when it comes.

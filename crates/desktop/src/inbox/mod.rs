@@ -319,6 +319,8 @@ fn panel(pal: Palette, cx: &App) -> Div {
         .text_size(px(13.0))
         .text_color(pal.text)
         .overflow_hidden()
+        // What's under it gets no clicks.
+        .occlude()
         .child(head)
         .child(
             div()

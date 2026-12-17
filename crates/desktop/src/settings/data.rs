@@ -88,6 +88,7 @@ pub const GENERAL: &[&str] = &[
 /// A build without GitHub doesn't list review requests.
 pub const NOTIFICATIONS: &[&str] = &[
     "notifications.ready",
+    "ready_opens_tab",
     "notifications.reply",
     "notifications.summary",
     "notifications.review_request",
@@ -147,6 +148,11 @@ pub fn about(key: &str) -> About {
             "An agent says the work it did is ready for you, with kopling ready. Clicking it opens every repo it changed, together.",
             None,
         ),
+        "ready_opens_tab" => (
+            "Open a tab when a change is ready",
+            "When an agent says its change is ready for review, the app opens it in a tab, in place of the notification. Off: only the notification.",
+            None,
+        ),
         "notifications.reply" => (
             "An agent answered",
             "An agent replied to one of your comments, or resolved it. Your own replies never notify.",
@@ -159,12 +165,12 @@ pub fn about(key: &str) -> About {
         ),
         "notifications.review_request" => (
             "Someone asked for your review",
-            "A pull request on GitHub waits for your review. kopling asks GitHub with gh.",
+            "A pull request on GitHub or a merge request on GitLab waits for your review. kopling asks with gh and glab.",
             None,
         ),
         "notifications.review_request_minutes" => (
-            "Check GitHub every",
-            "How often kopling asks GitHub for pull requests waiting for your review. Less often spares GitHub's rate limits.",
+            "Check for reviews every",
+            "How often kopling asks GitHub and GitLab for changes waiting for your review. Less often spares their rate limits.",
             Some("minutes"),
         ),
         "clone_dir" => (

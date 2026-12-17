@@ -4,6 +4,30 @@ Each release lists what was added, changed or removed. The release
 script copies the section for the tag into the release notes, and
 stops if there is none.
 
+## v0.52.0
+
+### Added
+
+- ⌘+click (Ctrl+click on Linux) on an API call in the diff goes to the
+  code that serves it, also in another repo on the canvas. It works on
+  a `fetch` route, a generated client's method, and a declarative
+  client's method, like `@Put` over `fun setStatus`. When several places
+  serve it, a list opens to pick from. **← Back** returns.
+- The diff shows the lines it hides around each change: arrows show 20
+  more above or below, and ↕ shows them all.
+- **Open a tab when a change is ready**, in **Settings › Notifications**:
+  when an agent says its change is ready, the app opens it in a tab in
+  place of the notification.
+
+### Removed
+
+- **Open here** on a change's header in the diff. Right-click a line to
+  open it in your editor.
+
+### Fixed
+
+- Clicks on the notifications list no longer reach what is under it.
+
 ## v0.51.0
 
 ### Added

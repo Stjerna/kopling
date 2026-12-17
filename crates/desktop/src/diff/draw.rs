@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::data::{Code, LineKind, Row, Side};
+use super::expand::{STEP, Way};
 use super::links::{self, Definitions, Jump, file_name};
 use super::notes;
 use super::sections::{Item, Sections};
@@ -564,6 +565,11 @@ fn row(ix: usize, row: &Row, sel: Selected, look: &Look) -> AnyElement {
     let base = div().w_full().h(px(ROW)).flex().flex_none().items_center();
     match row {
         Row::Gap => base.into_any_element(),
+        Row::Hidden {
+            after,
+            before,
+            lines,
+        } => hidden_row(ix, base, *after, *before, *lines, look),
         Row::Hunk { hunk, .. } if look.excerpts.is_some() => {
             let label = look
                 .excerpts
@@ -604,7 +610,6 @@ fn row(ix: usize, row: &Row, sel: Selected, look: &Look) -> AnyElement {
                                 .child(format!("{} → {}", r.from, r.to))
                         }))
                 }))
-                .children(open_here(ix, *hunk, look))
                 .into_any_element()
         }
         Row::Move { hunk, at } => {
@@ -778,25 +783,67 @@ fn note_row(ix: usize, base: Div, i: usize, part: usize, look: &Look) -> AnyElem
         .into_any_element()
 }
 
-/// "Open here" on a hunk's header: opens the file in the editor at the
-/// hunk's first changed line. Not on a file that is gone from disk.
-fn open_here(ix: usize, hunk: usize, look: &Look) -> Option<Stateful<Div>> {
-    look.file.new_path.as_ref()?;
-    let line = crate::editor::logic::first_changed_line(look.file.hunks.get(hunk)?);
+/// Lines the diff hides: arrows that show the next 20 below the change
+/// above, or the 20 above the change below, and ↕ for all. Muted, so
+/// they don't pull the eye from the code. Their notes say what they do.
+fn hidden_row(
+    ix: usize,
+    base: Div,
+    after: Option<usize>,
+    before: Option<usize>,
+    lines: u32,
+    look: &Look,
+) -> AnyElement {
     let pal = look.pal;
-    let note: SharedString = format!("Open the file at line {line}").into();
-    Some(spot(
-        div()
-            .id(ElementId::NamedInteger("open-here".into(), ix as u64))
-            .ml(px(2.0))
-            .text_color(pal.accent)
-            .cursor_pointer()
-            .hover(|el| el.underline())
-            .child("Open here")
-            .tooltip(move |window, cx| Tooltip::new(note.clone()).build(window, cx))
-            .on_click(look.on(move |p, cx| p.open_in_editor(Some(line), cx))),
-        format!("open-here:{hunk}"),
-    ))
+    let button = |name: &'static str, arrow: &'static str, note: String, way: Way| {
+        let note = SharedString::from(note);
+        spot(
+            div()
+                .id(ElementId::NamedInteger(name.into(), ix as u64))
+                .px(px(6.0))
+                .rounded(px(4.0))
+                .text_color(pal.muted)
+                .cursor_pointer()
+                .hover(|el| el.bg(pal.surface).text_color(pal.accent))
+                .child(arrow)
+                .tooltip(move |window, cx| Tooltip::new(note.clone()).build(window, cx))
+                .on_click(look.on(move |p, cx| p.show_hidden(after, before, way, cx))),
+            format!("{name}:{ix}"),
+        )
+    };
+    let plural = if lines == 1 { "" } else { "s" };
+    let mut buttons = Vec::new();
+    if lines > STEP {
+        if after.is_some() {
+            buttons.push(button(
+                "show-down",
+                "↓",
+                format!("Show {STEP} more lines below"),
+                Way::Down,
+            ));
+        }
+        if before.is_some() {
+            buttons.push(button(
+                "show-up",
+                "↑",
+                format!("Show {STEP} more lines above"),
+                Way::Up,
+            ));
+        }
+    }
+    buttons.push(button(
+        "show-all",
+        "↕",
+        format!("Show all {lines} hidden line{plural}"),
+        Way::All,
+    ));
+    base.bg(pal.surface_2)
+        .px_3()
+        .gap(px(2.0))
+        .text_size(px(12.0))
+        .whitespace_nowrap()
+        .children(buttons)
+        .into_any_element()
 }
 
 fn code_row(ix: usize, base: Div, code: &Code, sel: Selected, look: &Look) -> Div {
@@ -1040,7 +1087,7 @@ fn pieces(ix: usize, code: &Code, sel: Selected, look: &Look) -> Vec<AnyElement>
                         return;
                     }
                     match def {
-                        Some(def) => p.follow(def, cx),
+                        Some(def) => p.follow(def, at, cx),
                         None => p.open_uses(name, line, at, cx),
                     }
                 });

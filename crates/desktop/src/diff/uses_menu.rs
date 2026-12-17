@@ -8,6 +8,9 @@
 //! server too: its answer comes after, and may add `x.method()` calls
 //! that name matches miss. With one place in the end, it goes straight
 //! there.
+//!
+//! ⌘+click on an API call that several places serve opens the same list,
+//! of those places, in any repo on the canvas.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -15,7 +18,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::links::{Jump, Side, file_name};
+use super::links::{Definition, Jump, Side, file_name};
 use super::uses::{self, Change, Place};
 use super::{DiffPanel, ROW};
 use crate::api;
@@ -28,10 +31,15 @@ const WIDTH: f32 = 560.0;
 const MAX_ROWS: usize = 12;
 
 pub(super) struct UsesMenu {
+    /// Its head, before the name: "Uses of", or "Served by".
+    title: &'static str,
     name: String,
     /// The file of the definition: its canvas path.
     path: String,
     places: Vec<Place>,
+    /// For the servers of an API call: where each place goes, as
+    /// ⌘+click goes there. Empty for uses.
+    goes: Vec<Definition>,
     /// The language server hasn't answered yet.
     checking: bool,
     /// Where it was clicked, in the window.
@@ -66,9 +74,11 @@ impl DiffPanel {
         let stepping = self.model.read(cx).step_id().is_some();
         let check = !stepping && file.new_path.is_some();
         let mut menu = UsesMenu {
+            title: "Uses of",
             name: name.clone(),
             path: path.clone(),
             places,
+            goes: Vec::new(),
             checking: check,
             at,
             lit: 0,
@@ -97,12 +107,57 @@ impl DiffPanel {
         cx.notify();
     }
 
+    /// Opens the list of the places that serve the API call `name`, at
+    /// `at`. A pick goes there as ⌘+click does, in any repo.
+    pub(super) fn open_servers(
+        &mut self,
+        name: &str,
+        servers: Vec<Definition>,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(file) = self.file.clone() else {
+            return;
+        };
+        let files = self.links.graph.as_ref().map_or(&[][..], |g| &g.files[..]);
+        let (places, goes) = uses::server_places(files, servers).into_iter().unzip();
+        self.uses = Some(UsesMenu {
+            title: "Served by",
+            name: name.to_string(),
+            path: file.path().to_string(),
+            places,
+            goes,
+            checking: false,
+            at,
+            lit: 0,
+            moved: false,
+            scroll: ScrollHandle::new(),
+            _checking: None,
+            asked: HashSet::new(),
+            _code: Vec::new(),
+        });
+        self.load_code(cx);
+        cx.notify();
+    }
+
     /// Asks for the code of the lines the list shows without it: one
     /// request a file. A file in the diff is read as it is at the end of
     /// the range, like the diff; one outside it from disk, as language
     /// servers read it.
     fn load_code(&mut self, cx: &mut Context<Self>) {
-        let step = self.model.read(cx).step_id();
+        let model = self.model.read(cx);
+        let step = model.step_id();
+        // Each file loads from its own repo: servers may be in another.
+        let repos: HashMap<String, (String, String, crate::graph::DiffRange)> = self
+            .uses
+            .iter()
+            .flat_map(|m| &m.places)
+            .filter_map(|p| {
+                let at = model.at(&p.path)?;
+                let key = model.repo_at(at.index).key.clone();
+                Some((p.path.clone(), (at.repo, key, at.range)))
+            })
+            .collect();
         let Some(menu) = self.uses.as_mut() else {
             return;
         };
@@ -114,9 +169,13 @@ impl DiffPanel {
             if lines.is_empty() {
                 continue;
             }
-            let (server, repo) = (self.server.clone(), self.repo.clone());
-            let at = in_diff.then(|| (self.range.clone(), step.clone()));
-            let own = crate::repos::workspace::own(&self.key, &path).to_string();
+            let (repo, key, range) = repos
+                .get(&path)
+                .cloned()
+                .unwrap_or_else(|| (self.repo.clone(), self.key.clone(), self.range.clone()));
+            let server = self.server.clone();
+            let at = in_diff.then(|| (range, step.clone()));
+            let own = crate::repos::workspace::own(&key, &path).to_string();
             let work = cx.background_spawn(async move {
                 let at = at.as_ref().map(|(range, step)| (range, step.as_deref()));
                 api::graph::snippets(&server, &repo, at, &own, &lines)
@@ -193,10 +252,19 @@ impl DiffPanel {
     /// Goes to the place at `i`: in the panel when it can show the
     /// file, else in the editor.
     fn pick_use(&mut self, i: usize, cx: &mut Context<Self>) {
-        let Some(place) = self.uses.take().and_then(|m| m.places.into_iter().nth(i)) else {
+        let Some(menu) = self.uses.take() else {
             return;
         };
         cx.notify();
+        if let Some(def) = menu.goes.into_iter().nth(i) {
+            if let Some(file) = self.file.clone() {
+                self.go_to_def(def, &file, cx);
+            }
+            return;
+        }
+        let Some(place) = menu.places.into_iter().nth(i) else {
+            return;
+        };
         if !self.can_show(&place.path, cx) {
             self.model
                 .update(cx, |m, cx| m.open_in_editor(place.path, place.line, cx));
@@ -331,7 +399,8 @@ impl DiffPanel {
             if Some(i) == first_outside {
                 list = list.child(group_title("Elsewhere", pal));
             }
-            let shows = self.can_show(&place.path, cx);
+            // A server goes where ⌘+click goes: in the app.
+            let shows = !menu.goes.is_empty() || self.can_show(&place.path, cx);
             list = list.child(use_row(
                 i,
                 place,
@@ -371,7 +440,7 @@ impl DiffPanel {
                         div()
                             .flex_none()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Uses of"),
+                            .child(menu.title),
                     )
                     .child(
                         div()

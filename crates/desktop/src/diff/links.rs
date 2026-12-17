@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::graph::{ChangedSymbol, Edge, FileNode, LineKind, SymbolChange};
+use crate::graph::{ChangedSymbol, Edge, FileNode, LineKind, RouteRole, SymbolChange};
 
 pub use crate::diff::data::Side;
 
@@ -52,6 +52,10 @@ pub struct Definition {
     pub line: Option<u32>,
     /// A language server confirmed it, not just a name match.
     pub confirmed: bool,
+    /// Set for an API call: the operation it calls, like
+    /// `GET /orders/{id}`. Then `name` is the operation's name and `path`
+    /// the first code that serves it: see [`servers`] for all of them.
+    pub operation: Option<String>,
 }
 
 /// By line, then by name: where the name is defined.
@@ -59,28 +63,36 @@ pub type Definitions = HashMap<u32, HashMap<String, Definition>>;
 
 /// The names in `file` that Ctrl+click can follow to their definition,
 /// from what the graph knows already: calls to functions the file defines
-/// itself, mentions of types it defines, and names it uses from the files
-/// in `outgoing`. Lines are in
-/// the new file, or the old one if it was deleted.
+/// itself, mentions of types it defines, names it uses from the files
+/// in `outgoing`, and API calls to the code that serves them, in any
+/// repo. Lines are in the new file, or the old one if it was deleted.
 ///
 /// A name linked to two places keeps a confirmed link over a name match,
-/// and its own file over another file's name match.
+/// and its own file over another file's name match. A function the file
+/// defines itself beats an API call by the same name: a wrapper named
+/// like the operation is what the code calls.
+///
+/// An API call is keyed by the text that shows it on its line: the
+/// method a generated client calls, or the fixed start of a route, like
+/// `/orders/`.
 pub fn definitions<'a>(
     file: &FileNode,
     outgoing: impl IntoIterator<Item = &'a Edge>,
 ) -> Definitions {
     let mut found = Definitions::new();
-    let mut add = |line: u32, def: Definition| {
+    let here = file.path();
+    let mut add_as = |line: u32, key: String, def: Definition| {
         let names = found.entry(line).or_default();
-        let better = names
-            .get(&def.name)
-            .is_none_or(|had| def.confirmed && !had.confirmed);
+        let better = names.get(&key).is_none_or(|had| {
+            let own = had.path == here && had.operation.is_none();
+            def.confirmed && !had.confirmed && !(own && def.operation.is_some())
+        });
         if better {
-            names.insert(def.name.clone(), def);
+            names.insert(key, def);
         }
     };
+    let mut add = |line: u32, def: Definition| add_as(line, def.name.clone(), def);
 
-    let here = file.path();
     if let Some(names) = &file.names {
         let defines: HashMap<&str, u32> = names
             .defines
@@ -100,6 +112,7 @@ pub fn definitions<'a>(
                             name: call.name.clone(),
                             line: Some(line),
                             confirmed: false,
+                            operation: None,
                         },
                     );
                 }
@@ -123,15 +136,20 @@ pub fn definitions<'a>(
                         name: mention.name.clone(),
                         line: Some(line),
                         confirmed: false,
+                        operation: None,
                     },
                 );
             }
         }
     }
 
+    let mut api = Vec::new();
     for edge in outgoing {
-        // An API call names an operation, not something in the code.
-        for u in edge.uses.iter().filter(|u| u.operation.is_none()) {
+        for u in &edge.uses {
+            if u.operation.is_some() {
+                api.push((edge, u));
+                continue;
+            }
             for &at in &u.lines {
                 add(
                     at,
@@ -140,12 +158,112 @@ pub fn definitions<'a>(
                         name: u.name.clone(),
                         line: u.defined_at,
                         confirmed: u.confirmed,
+                        operation: None,
                     },
                 );
             }
         }
     }
+    // An API call names an operation, which the code may not name.
+    for (edge, u) in api {
+        for &at in &u.lines {
+            let def = Definition {
+                path: edge.to.clone(),
+                name: u.name.clone(),
+                line: u.defined_at,
+                confirmed: u.confirmed,
+                operation: u.operation.clone(),
+            };
+            for key in call_text(file, &u.name, at) {
+                add_as(at, key, def.clone());
+            }
+            // A declarative client: the route sits on the method named like
+            // the operation, a few lines down, as `@Put(...)` over
+            // `fun setStatus(...)`.
+            if let Some(line) = client_method(file, &u.name, at) {
+                add_as(line, u.name.clone(), def);
+            }
+        }
+    }
     found
+}
+
+/// How far below its route a declarative client's method may start:
+/// past a few more annotations.
+const ANNOTATIONS: u32 = 3;
+
+/// The line where `file` defines a method called `name` just below `line`,
+/// or on it.
+fn client_method(file: &FileNode, name: &str, line: u32) -> Option<u32> {
+    file.names
+        .as_ref()?
+        .defines
+        .iter()
+        .filter(|d| d.name == name)
+        .flat_map(|d| &d.lines)
+        .copied()
+        .find(|&at| (line..=line + ANNOTATIONS).contains(&at))
+}
+
+/// What shows a call to operation `name` on `line` of `file`: the name,
+/// when the file calls a method by it there, else the fixed start of each
+/// route it calls there, like `/orders/` for `/orders/{id}`.
+fn call_text(file: &FileNode, name: &str, line: u32) -> Vec<String> {
+    let named = file.names.as_ref().is_some_and(|n| {
+        n.calls
+            .iter()
+            .any(|c| c.name == name && c.lines.contains(&line))
+    });
+    if named {
+        return vec![name.to_string()];
+    }
+    let mut out: Vec<String> = file
+        .routes
+        .iter()
+        .filter(|r| r.role == RouteRole::Call && r.line == line)
+        .filter_map(|r| route_start(&r.path))
+        .collect();
+    out.dedup();
+    if out.is_empty() {
+        out.push(name.to_string());
+    }
+    out
+}
+
+/// A route's path up to its first parameter: what code writes as is.
+/// `None` when that is only `/`, too short to find.
+fn route_start(path: &str) -> Option<String> {
+    let start = path.split('{').next().unwrap_or(path);
+    (start.trim_matches('/').len() >= 2).then(|| start.to_string())
+}
+
+/// Every place that serves `operation`, which `from` calls, in the order
+/// of `edges`: where ⌘+click on the call can go.
+pub fn servers<'a>(
+    edges: impl IntoIterator<Item = &'a Edge>,
+    from: &str,
+    operation: &str,
+) -> Vec<Definition> {
+    let mut out: Vec<Definition> = Vec::new();
+    for edge in edges.into_iter().filter(|e| e.from == from) {
+        for u in &edge.uses {
+            if u.operation.as_deref() != Some(operation)
+                || out
+                    .iter()
+                    .any(|d| d.path == edge.to && d.line == u.defined_at)
+            {
+                continue;
+            }
+            out.push(Definition {
+                path: edge.to.clone(),
+                name: u.name.clone(),
+                line: u.defined_at,
+                confirmed: u.confirmed,
+                operation: u.operation.clone(),
+            });
+        }
+    }
+    out
 }
 
 /// The types `file` mentions that nothing links yet, each with the first
@@ -202,6 +320,7 @@ pub fn add_found(defs: &mut Definitions, file: &FileNode, found: &[(String, Stri
                     name: name.clone(),
                     line: Some(*line),
                     confirmed: true,
+                    operation: None,
                 });
         }
     }
@@ -474,7 +593,7 @@ pub fn folder_hints(paths: &[&str]) -> HashMap<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::{CallSpan, CodeNames, Hunk, Line, NameAt, OutsideUse, Use};
+    use crate::graph::{CallSpan, CodeNames, Hunk, Line, NameAt, OutsideUse, Route, Use};
 
     fn file(path: &str) -> FileNode {
         FileNode {
@@ -567,7 +686,8 @@ mod tests {
                 path: "a.ts".into(),
                 name: "build".into(),
                 line: Some(10),
-                confirmed: false
+                confirmed: false,
+                operation: None
             }
         );
         assert_eq!(found[&20]["build"].line, Some(10));
@@ -595,7 +715,8 @@ mod tests {
                     path: "model.rs".into(),
                     name: "Order".into(),
                     line: Some(2),
-                    confirmed: false
+                    confirmed: false,
+                    operation: None
                 }
             );
         }
@@ -628,6 +749,7 @@ mod tests {
                 name: "Linked".into(),
                 line: Some(2),
                 confirmed: true,
+                operation: None,
             },
         );
         // Not its own types, nor ones linked already.
@@ -665,7 +787,8 @@ mod tests {
                     path: "models/order.rs".into(),
                     name: "Order".into(),
                     line: Some(3),
-                    confirmed: true
+                    confirmed: true,
+                    operation: None
                 }
             );
         }
@@ -690,17 +813,208 @@ mod tests {
                 path: "b.ts".into(),
                 name: "helper".into(),
                 line: Some(12),
-                confirmed: true
+                confirmed: true,
+                operation: None
             }
         );
         assert_eq!(found[&7]["helper"].path, "b.ts");
     }
 
+    fn api(from: &str, to: &str, op: &str, lines: &[u32], at: u32) -> Edge {
+        let mut e = edge(from, to, op, lines);
+        e.uses[0].operation = Some(format!("GET /{op}"));
+        e.uses[0].defined_at = Some(at);
+        e
+    }
+
+    fn call_route(path: &str, line: u32) -> Route {
+        Route {
+            role: RouteRole::Call,
+            method: Some("GET".into()),
+            path: path.into(),
+            open_prefix: false,
+            line,
+            changed: true,
+        }
+    }
+
     #[test]
-    fn definitions_skip_api_calls_which_name_an_operation() {
-        let mut e = edge("a.ts", "api.yaml", "getOrder", &[3]);
-        e.uses[0].operation = Some("GET /orders".into());
-        assert!(definitions(&file("a.ts"), [&e]).is_empty());
+    fn an_api_call_by_a_generated_client_goes_to_the_code_that_serves_it() {
+        let mut f = file("web/app.ts");
+        f.names = Some(names(&[], &[("getOrder", &[3])]));
+        let e = api("web/app.ts", "bff/Orders.java", "getOrder", &[3], 40);
+        let found = definitions(&f, [&e]);
+        let def = &found[&3]["getOrder"];
+        assert_eq!(def.path, "bff/Orders.java");
+        assert_eq!(def.line, Some(40));
+        assert_eq!(def.operation.as_deref(), Some("GET /getOrder"));
+    }
+
+    #[test]
+    fn an_api_call_by_route_underlines_the_routes_fixed_start() {
+        let mut f = file("web/app.ts");
+        f.routes = vec![call_route("/orders/{}", 5), call_route("/", 5)];
+        let e = api("web/app.ts", "bff/Orders.java", "getOrder", &[5], 40);
+        let found = definitions(&f, [&e]);
+        assert_eq!(found[&5].keys().collect::<Vec<_>>(), ["/orders/"]);
+        assert_eq!(found[&5]["/orders/"].name, "getOrder");
+        // The start is found in the code as it is written.
+        let at = name_places("fetch(`/orders/${id}`)", &["/orders/"]);
+        assert_eq!(at, [(7..15, "/orders/")]);
+    }
+
+    #[test]
+    fn a_declarative_clients_method_goes_to_the_code_that_serves_it() {
+        let mut f = file("bff/CoreOrders.kt");
+        // `@Put("/{id}/status")` on 13, `fun setStatus(...)` on 14.
+        f.names = Some(names(&[("setStatus", 14), ("other", 30)], &[]));
+        f.routes = vec![call_route("/orders/{}/status", 13)];
+        let e = api(
+            "bff/CoreOrders.kt",
+            "core/OrderController.kt",
+            "setStatus",
+            &[13],
+            22,
+        );
+        let found = definitions(&f, [&e]);
+        assert_eq!(found[&14]["setStatus"].path, "core/OrderController.kt");
+        assert_eq!(found[&14]["setStatus"].line, Some(22));
+        // A method far from the route isn't its.
+        assert_eq!(client_method(&f, "other", 13), None);
+    }
+
+    #[test]
+    fn a_wrapper_the_file_defines_beats_the_api_call_it_is_named_after() {
+        let mut f = file("web/app.ts");
+        // `function getOrder(id) { return fetch(...) }` on 2, called on 9.
+        f.names = Some(names(&[("getOrder", 2)], &[("getOrder", &[9])]));
+        let e = api("web/app.ts", "bff/Orders.java", "getOrder", &[9], 40);
+        let found = definitions(&f, [&e]);
+        assert_eq!(found[&9]["getOrder"].path, "web/app.ts");
+        assert_eq!(found[&9]["getOrder"].operation, None);
+        // Another file's name match doesn't: the API call wins there.
+        let mut g = file("web/page.ts");
+        g.names = Some(names(&[], &[("getOrder", &[4])]));
+        let mut guess = edge("web/page.ts", "web/util.ts", "getOrder", &[4]);
+        guess.uses[0].confirmed = false;
+        let e = api("web/page.ts", "bff/Orders.java", "getOrder", &[4], 40);
+        let found = definitions(&g, [&guess, &e]);
+        assert_eq!(found[&4]["getOrder"].path, "bff/Orders.java");
+    }
+
+    /// Four repos as `scripts/contracts-demo.sh` makes them, with two
+    /// core controllers serving `setStatus`, linked by the real contract
+    /// matching: what ⌘+click finds in the code that calls them.
+    #[test]
+    fn calls_across_repos_go_to_the_code_that_serves_them() {
+        use crate::graph::{Contract, Operation};
+        use crate::repos::contracts::{api_edges, contract_files};
+
+        let op = |name: &str, method: &str, path: &str| Operation {
+            name: name.into(),
+            method: method.into(),
+            path: path.into(),
+            tags: vec![],
+            start_line: 1,
+            end_line: 2,
+            change: None,
+        };
+        let serves = |method: &str, path: &str, line: u32| Route {
+            role: RouteRole::Endpoint,
+            method: Some(method.into()),
+            ..call_route(path, line)
+        };
+        let put = |path: &str, line: u32| Route {
+            method: Some("PUT".into()),
+            ..call_route(path, line)
+        };
+        let mut spec = file("contract/orders.yaml");
+        spec.contract = Some(Contract {
+            title: Some("Orders".into()),
+            version: None,
+            base_paths: vec![],
+            operations: vec![
+                op("getOrder", "GET", "/orders/{id}"),
+                op("setStatus", "PUT", "/orders/{id}/status"),
+            ],
+            schemas: vec![],
+        });
+        let mut web = file("web/orders.ts");
+        web.routes = vec![call_route("/orders/{}", 3), put("/orders/{}/status", 7)];
+        let mut client = file("bff/CoreOrders.kt");
+        client.names = Some(names(&[("setStatus", 14)], &[]));
+        client.routes = vec![put("/orders/{}/status", 13)];
+        let mut core = file("core/OrderController.kt");
+        core.routes = vec![
+            serves("GET", "/orders/{id}", 13),
+            serves("PUT", "/orders/{id}/status", 16),
+        ];
+        let mut admin = file("core/AdminOrderController.kt");
+        admin.routes = vec![serves("PUT", "/orders/{id}/status", 9)];
+        let files: Vec<Arc<FileNode>> = [spec, web, client, core, admin]
+            .into_iter()
+            .map(Arc::new)
+            .collect();
+        let repo_of = |path: &str| path.split('/').next().unwrap_or("").to_string();
+        let edges = api_edges(&contract_files(&files, repo_of));
+
+        let from = |path: &str| {
+            let f = files.iter().find(|f| f.path() == path).unwrap();
+            let out: Vec<&Edge> = edges.iter().filter(|e| e.from == path).collect();
+            definitions(f, out)
+        };
+        // web: a route call, with one server, and one with two.
+        let web = from("web/orders.ts");
+        let get = &web[&3]["/orders/"];
+        assert_eq!(
+            (get.path.as_str(), get.line),
+            ("core/OrderController.kt", Some(13))
+        );
+        let status = web[&7]["/orders/"].operation.clone().unwrap();
+        let both: Vec<_> = servers(&edges, "web/orders.ts", &status)
+            .into_iter()
+            .map(|d| (d.path, d.line))
+            .collect();
+        assert_eq!(
+            both,
+            [
+                ("core/OrderController.kt".to_string(), Some(16)),
+                ("core/AdminOrderController.kt".to_string(), Some(9)),
+            ]
+        );
+        // The BFF's declarative client: its method, under the route.
+        let client = from("bff/CoreOrders.kt");
+        assert_eq!(
+            client[&14]["setStatus"].operation.as_deref(),
+            Some(status.as_str())
+        );
+        // The servers themselves call nothing.
+        assert!(from("core/AdminOrderController.kt").is_empty());
+    }
+
+    #[test]
+    fn a_route_start_too_short_to_find_is_left_out() {
+        assert_eq!(route_start("/orders/{}/items").as_deref(), Some("/orders/"));
+        assert_eq!(route_start("/health").as_deref(), Some("/health"));
+        assert_eq!(route_start("/{}"), None);
+        assert_eq!(route_start("/"), None);
+    }
+
+    #[test]
+    fn servers_lists_every_place_that_serves_the_operation_once() {
+        let bff = api("web/app.ts", "bff/Orders.java", "getOrder", &[3], 40);
+        let mut core = api("web/app.ts", "core/Orders.kt", "getOrder", &[3], 12);
+        core.uses[0].confirmed = false;
+        let other = api("web/app.ts", "bff/Items.java", "getItem", &[8], 9);
+        let elsewhere = api("web/b.ts", "core/X.kt", "getOrder", &[1], 1);
+        let all = [bff.clone(), bff, core, other, elsewhere];
+        let found = servers(&all, "web/app.ts", "GET /getOrder");
+        let at: Vec<_> = found.iter().map(|d| (d.path.as_str(), d.line)).collect();
+        assert_eq!(
+            at,
+            [("bff/Orders.java", Some(40)), ("core/Orders.kt", Some(12))]
+        );
+        assert!(!found[1].confirmed);
     }
 
     #[test]

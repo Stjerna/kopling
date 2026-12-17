@@ -9,6 +9,7 @@
 mod comments;
 pub mod data;
 mod draw;
+mod expand;
 mod find;
 mod header;
 mod line_menu;
@@ -209,6 +210,13 @@ pub struct DiffPanel {
     glide: Option<(crate::key_glide::KeyGlide, Instant, Point<Pixels>)>,
     /// Loads the whole file. A newer one takes its place.
     loading: Option<Task<()>>,
+    /// The lines shown around the hunks, past the diff's own.
+    expand: expand::Expand,
+    /// The file's lines, for the lines around its hunks: for which file
+    /// and changes, once loaded.
+    around: Option<Around>,
+    /// Loads them. A newer one takes its place.
+    around_loading: Option<(Arc<FileNode>, Task<()>)>,
     /// Lines to show once the rows are there.
     pending: Option<Jump>,
     /// The quiet hunk under the mouse.
@@ -251,6 +259,14 @@ pub struct DiffPanel {
     /// Find in the file, on ⌘F, while it shows.
     find: Option<find::FindBar>,
     _model: Subscription,
+}
+
+/// A file's lines, as they are at the end of `range` or of `step`.
+struct Around {
+    file: Arc<FileNode>,
+    range: DiffRange,
+    step: Option<String>,
+    lines: Arc<Vec<data::WholeLine>>,
 }
 
 /// The code selection: see `select`. It goes when the rows change.
@@ -322,6 +338,9 @@ impl DiffPanel {
             scroll: UniformListScrollHandle::new(),
             glide: None,
             loading: None,
+            expand: expand::Expand::default(),
+            around: None,
+            around_loading: None,
             pending: None,
             lit_hunk: None,
             arriving: None,
@@ -529,6 +548,7 @@ impl DiffPanel {
                 self.return_to = None;
             }
             self.peek = false;
+            self.expand = expand::Expand::default();
             self.ahead = None;
             self.open = Rc::default();
             self.flash = None;
@@ -577,6 +597,9 @@ impl DiffPanel {
         self.file = None;
         self.find = None;
         self.loading = None;
+        self.expand = expand::Expand::default();
+        self.around = None;
+        self.around_loading = None;
         self.body = Body::note("");
         self.links = Links::default();
         self.sections = Rc::default();

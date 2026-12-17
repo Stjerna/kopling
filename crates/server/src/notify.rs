@@ -58,7 +58,8 @@ pub(crate) struct Notice {
 
 /// An agent said its change in `repos` on `range` is ready for review:
 /// one notification for them all, saying `message`, else the first line
-/// of the first repo's summary. Clicking it opens them together. False
+/// of the first repo's summary. Clicking it opens them together. With
+/// `ready_opens_tab`, the desktop app opens them in a tab instead. False
 /// when the settings turned it off.
 pub(crate) fn ready(
     state: &Arc<AppState>,
@@ -83,6 +84,11 @@ pub(crate) fn ready(
         let line = line.trim_start_matches('#').trim_start();
         (!line.is_empty()).then(|| line.to_string())
     };
+    // The app opens the change in a tab, in place of the notification,
+    // when the settings ask and it runs.
+    if settings::read().ready_opens_tab == Some(true) && state.desktop.send(Some(repos.to_vec())) {
+        return true;
+    }
     let body = message
         .map(first_line)
         .filter(|m| !m.is_empty())
@@ -483,12 +489,12 @@ impl Wanted {
     }
 }
 
-/// How often to ask GitHub for review requests, in minutes, unless the
+/// How often to ask the code hosts for review requests, in minutes, unless the
 /// settings say: `notifications.review_request_minutes`. Slow, for its
 /// rate limits.
 pub(crate) const REVIEW_MINUTES: u64 = 5;
 
-/// How often to ask GitHub for review requests. 0 can't be set; it would
+/// How often to ask the code hosts for review requests. 0 can't be set; it would
 /// ask without a pause.
 #[cfg_attr(not(any(feature = "github", feature = "gitlab")), allow(dead_code))]
 fn review_interval(setting: Option<&Notifications>) -> Duration {

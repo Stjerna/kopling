@@ -121,6 +121,14 @@ pub enum Row {
         at: usize,
     },
     Code(Code),
+    /// Lines of the file the diff hides, between hunk `after` and hunk
+    /// `before`: `None` for the file's start or end. Its buttons show
+    /// more of them (`expand.rs`).
+    Hidden {
+        after: Option<usize>,
+        before: Option<usize>,
+        lines: u32,
+    },
     /// An error or warning under the added line it is on: the file's
     /// `findings[i]`.
     Finding(usize),
@@ -163,7 +171,7 @@ pub struct Code {
 }
 
 impl Code {
-    fn new(
+    pub(crate) fn new(
         kind: LineKind,
         old_no: Option<u32>,
         new_no: Option<u32>,
@@ -199,6 +207,7 @@ impl Row {
         match self {
             Row::Code(code) => code.text.chars().map(columns_of).sum(),
             Row::Gap
+            | Row::Hidden { .. }
             | Row::Hunk { .. }
             | Row::Move { .. }
             | Row::Finding(_)
@@ -291,36 +300,41 @@ pub fn shown(content: &str, spans: &[Span]) -> (String, Vec<(Range<usize>, Synta
 /// renames or reformats has quiet lines.
 pub fn rows(file: &FileNode) -> Vec<Row> {
     let mut rows = Vec::new();
-    // A deleted file has no new lines: its header counts the old ones,
-    // not "Lines 0–0".
-    let deleted = file.new_path.is_none();
-    for (i, hunk) in file.hunks.iter().enumerate() {
+    for i in 0..file.hunks.len() {
         if i > 0 {
             rows.push(Row::Gap);
         }
-        let (start, lines) = if deleted {
-            (hunk.old_start, hunk.old_lines)
-        } else {
-            (hunk.new_start, hunk.new_lines)
-        };
-        rows.push(Row::Hunk {
-            from: start,
-            to: start + lines.saturating_sub(1),
-            hunk: i,
-        });
-        let note = file.hunk_notes.get(i);
-        let moves = note.map_or(0, |n| n.moves.len());
-        rows.extend((0..moves).map(|at| Row::Move { hunk: i, at }));
-        let quiet = note.is_some_and(|n| n.kind != HunkKind::NewLogic);
-        rows.extend(hunk_rows(file, i).map(|mut row| {
-            if let Row::Code(code) = &mut row {
-                code.quiet = quiet;
-                code.hunk = i;
-            }
-            row
-        }));
+        push_hunk(file, i, &mut rows);
     }
     with_findings(file, rows)
+}
+
+/// Hunk `i` under its header, and where its lines moved.
+pub(crate) fn push_hunk(file: &FileNode, i: usize, rows: &mut Vec<Row>) {
+    let hunk = &file.hunks[i];
+    // A deleted file has no new lines: its header counts the old ones,
+    // not "Lines 0–0".
+    let (start, lines) = if file.new_path.is_none() {
+        (hunk.old_start, hunk.old_lines)
+    } else {
+        (hunk.new_start, hunk.new_lines)
+    };
+    rows.push(Row::Hunk {
+        from: start,
+        to: start + lines.saturating_sub(1),
+        hunk: i,
+    });
+    let note = file.hunk_notes.get(i);
+    let moves = note.map_or(0, |n| n.moves.len());
+    rows.extend((0..moves).map(|at| Row::Move { hunk: i, at }));
+    let quiet = note.is_some_and(|n| n.kind != HunkKind::NewLogic);
+    rows.extend(hunk_rows(file, i).map(|mut row| {
+        if let Row::Code(code) = &mut row {
+            code.quiet = quiet;
+            code.hunk = i;
+        }
+        row
+    }));
 }
 
 /// `rows` with no findings, while they are switched off.
@@ -331,7 +345,7 @@ pub fn without_findings(mut rows: Vec<Row>) -> Vec<Row> {
 
 /// `rows`, with each of the file's findings under the added line it is
 /// on.
-fn with_findings(file: &FileNode, rows: Vec<Row>) -> Vec<Row> {
+pub(crate) fn with_findings(file: &FileNode, rows: Vec<Row>) -> Vec<Row> {
     if file.findings.is_empty() {
         return rows;
     }
@@ -575,6 +589,7 @@ mod tests {
         rows.iter()
             .map(|row| match row {
                 Row::Gap => "gap".to_string(),
+                Row::Hidden { lines, .. } => format!("hidden {lines}"),
                 Row::Hunk { from, to, .. } => format!("lines {from}-{to}"),
                 Row::Move { at, .. } => format!("move {at}"),
                 Row::Comment(i) => format!("comment {i}"),
