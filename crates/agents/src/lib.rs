@@ -454,6 +454,17 @@ fn quote(s: &str) -> String {
     }
 }
 
+/// Whether a screen asks you something, like Claude Code's "Do you
+/// trust this folder?" or a permission: what Enter would answer.
+pub(crate) fn asks(screen: &str) -> bool {
+    const QUESTIONS: [&str; 3] = [
+        "Enter to confirm",
+        "trust this folder",
+        "Do you want to proceed?",
+    ];
+    QUESTIONS.iter().any(|q| screen.contains(q))
+}
+
 /// A pane's title as a name for its session: without the marks agents
 /// put in front, like Claude Code's "✳ ", and `None` when it says
 /// nothing more than which agent it is.
@@ -515,6 +526,17 @@ fn canonical(p: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trust_question_counts_as_asking() {
+        let trust = " Quick safety check: Is this a project you created or one you trust?
+ ❯ No, exit
+   Yes, I trust this folder
+ Enter to confirm · Esc to cancel";
+        assert!(asks(trust));
+        assert!(!asks("❯ Try \"create a util logging.py that...\""));
+    }
+
     use kopling_test_support::git;
 
     #[test]

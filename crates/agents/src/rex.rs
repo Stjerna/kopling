@@ -81,6 +81,19 @@ pub(crate) struct Program {
     pub invoked_path: String,
     #[serde(default)]
     pub cwd: Option<PathBuf>,
+    /// Its whole command line, from `ps`, when Rex's names don't say
+    /// which agent it is: pi runs as `node …/pi`, and Rex calls it
+    /// `node`.
+    #[serde(skip)]
+    pub args: Option<String>,
+}
+
+/// `program`'s command line, from `ps`.
+fn args_of(pid: u32) -> Option<String> {
+    let pid = pid.to_string();
+    let out = run(Path::new("ps"), &["-o", "args=", "-p", &pid], None, LIMIT).ok()?;
+    let args = out.stdout.trim();
+    (out.ok && !args.is_empty()).then(|| args.to_string())
 }
 
 #[derive(Deserialize)]
@@ -139,7 +152,8 @@ pub(crate) fn agent(
         .as_ref()
         .and_then(|(_, app)| Kind::from_name(app))
         .or_else(|| commands.kind_of(&program.argv0))
-        .or_else(|| commands.kind_of(&program.invoked_path))?;
+        .or_else(|| commands.kind_of(&program.invoked_path))
+        .or_else(|| crate::fg::kind_of(program.args.as_deref()?, commands))?;
     // A state another program reported, like a build before the agent
     // started, isn't the agent's.
     let state = match &status {
@@ -196,7 +210,14 @@ pub(crate) fn one(
     commands: &Commands,
     titled: bool,
 ) -> Option<Found> {
-    let process = process(&call(rex, &["block", "call", "-b", &pane, "process"]).ok()?).ok()?;
+    let mut process = process(&call(rex, &["block", "call", "-b", &pane, "process"]).ok()?).ok()?;
+    // Rex names a node program `node`: its command line says more.
+    if let Some(p) = &mut process.foreground
+        && commands.kind_of(&p.argv0).is_none()
+        && commands.kind_of(&p.invoked_path).is_none()
+    {
+        p.args = args_of(p.pid);
+    }
     let status = call(rex, &["block", "call", "-b", &pane, "program_status"])
         .ok()
         .and_then(|json| status(&json).ok().flatten());
@@ -386,9 +407,25 @@ mod tests {
                 argv0: "-zsh".into(),
                 invoked_path: "/bin/zsh".into(),
                 cwd: Some("/r".into()),
+                args: Some("-zsh".into()),
             }),
         };
         assert!(agent("b".into(), p, None, Path::new("/"), &Commands::default()).is_none());
+    }
+
+    #[test]
+    fn pi_under_node_is_found_by_its_command_line() {
+        let p = || Process {
+            foreground: Some(Program {
+                pid: 1,
+                argv0: "node".into(),
+                invoked_path: "/usr/bin/node".into(),
+                cwd: Some("/r".into()),
+                args: Some("node /home/me/.local/bin/pi --provider github-copilot".into()),
+            }),
+        };
+        let found = agent("b".into(), p(), None, Path::new("/"), &Commands::default()).unwrap();
+        assert_eq!(found.kind, Kind::Pi);
     }
 
     #[test]
@@ -399,6 +436,7 @@ mod tests {
                 argv0: "acme-claude".into(),
                 invoked_path: "/opt/acme/bin/acme-claude".into(),
                 cwd: Some("/r".into()),
+                args: None,
             }),
         };
         let acme = Commands::default().with(Kind::ClaudeCode, "acme-claude");

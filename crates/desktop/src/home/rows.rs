@@ -1,11 +1,15 @@
-//! What the repo picker lists, with no GPUI: the recent repos and the
+//! What the repo picker lists, with no GPUI: the recent canvases and the
 //! folder shown, narrowed by what was typed, in the order the arrow keys
 //! go through them.
 //!
-//! The recent list has every repo opened before, the ones whose folder
-//! is gone too (greyed, they can't open). A start tab puts the repos of
-//! the tab it came from on top. What was typed narrows it by name or
-//! path, and the folder's rows by name.
+//! The recent list has every canvas opened before: one repo, or several
+//! together. Ones with a folder that is gone show too (greyed, they can't
+//! open). A start tab puts the canvas of the tab it came from on top.
+//! What was typed narrows it by name or path, and the folder's rows by
+//! name.
+//!
+//! A recent canvas of several repos is one row: its `path` is its repos'
+//! paths in one [`key`], and picking it picks them all.
 
 use crate::api::picker::FolderList;
 use crate::fuzzy::{fuzzy, fuzzy_filter};
@@ -50,7 +54,10 @@ pub enum Place {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub place: Place,
+    /// A repo's or a folder's path, or a canvas's [`key`].
     pub path: String,
+    /// The repos it opens: none for a folder that isn't a repo.
+    pub repos: Vec<String>,
     /// The name to show: the folder's.
     pub name: String,
     /// Where the typed letters landed in `name`.
@@ -62,54 +69,97 @@ pub struct Row {
     pub gone: bool,
 }
 
-/// A repo in the recent list, and whether its folder is gone.
+/// A canvas in the recent list: its repos, and whether a folder of one
+/// is gone.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recent {
-    pub path: String,
+    pub repos: Vec<String>,
     pub gone: bool,
 }
 
 impl Recent {
+    /// A canvas on one repo.
     pub fn new(path: impl Into<String>, gone: bool) -> Recent {
-        Recent {
-            path: path.into(),
-            gone,
-        }
+        Recent::canvas(vec![path.into()], gone)
+    }
+
+    /// A canvas on `repos`, one or several.
+    pub fn canvas(repos: Vec<String>, gone: bool) -> Recent {
+        let repos = repos.iter().map(|p| norm(p).to_string()).collect();
+        Recent { repos, gone }
     }
 }
 
-/// The recent repos as the list shows them: `first` on top, the repos
-/// of the tab a new tab came from, so it opens again in one click. Then
-/// the rest, newest first. Each once.
-pub fn recent_order(first: &[String], recent: &[Recent]) -> Vec<Recent> {
-    let mut list: Vec<Recent> = first
+/// What splits a canvas's repos in its [`key`]: no path has it.
+const SEP: char = '\n';
+
+/// A canvas's name in the rows and the picks: its repos' paths.
+pub fn key(repos: &[String]) -> String {
+    repos
         .iter()
-        .map(|p| {
-            let gone = recent.iter().any(|r| norm(&r.path) == norm(p) && r.gone);
-            Recent::new(norm(p), gone)
-        })
-        .collect();
+        .map(|p| norm(p))
+        .collect::<Vec<_>>()
+        .join(&SEP.to_string())
+}
+
+/// The repos picked, from the rows' paths and keys: each once.
+pub fn repos_in(picked: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for p in picked.iter().flat_map(|k| k.split(SEP)) {
+        if !out.iter().any(|o| norm(o) == norm(p)) {
+            out.push(norm(p).to_string());
+        }
+    }
+    out
+}
+
+/// A canvas's name: its repos' names, `a + b`.
+pub fn canvas_name(repos: &[String]) -> String {
+    repos
+        .iter()
+        .map(|p| base_name(p))
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
+/// The recent canvases as the list shows them: `first` on top, the
+/// canvas of the tab a new tab came from, so it opens again in one
+/// click. Then the rest, newest first. Each once.
+pub fn recent_order(first: &[String], recent: &[Recent]) -> Vec<Recent> {
+    let mut list: Vec<Recent> = Vec::new();
+    if !first.is_empty() {
+        let gone = recent
+            .iter()
+            .any(|r| r.gone && super::canvases::same(&r.repos, first));
+        list.push(Recent::canvas(first.to_vec(), gone));
+    }
     for r in recent {
-        if !list.iter().any(|l| norm(&l.path) == norm(&r.path)) {
-            list.push(Recent::new(norm(&r.path), r.gone));
+        if !list
+            .iter()
+            .any(|l| super::canvases::same(&l.repos, &r.repos))
+        {
+            list.push(Recent::canvas(r.repos.clone(), r.gone));
         }
     }
     list
 }
 
-/// Whether the recent repo at `path` fits what was typed:
-/// its name has the letters in order, or its path has the text. `Some`
-/// with where the letters landed in the name.
-pub fn fits(query: &str, path: &str) -> Option<Vec<usize>> {
+/// Whether the recent canvas on `repos` fits what was typed: its name
+/// has the letters in order, or a repo's path has the text. `Some` with
+/// where the letters landed in the name.
+pub fn fits(query: &str, repos: &[String]) -> Option<Vec<usize>> {
     let query = query.trim();
     if query.is_empty() {
         return Some(Vec::new());
     }
-    if let Some(m) = fuzzy(query, base_name(path)) {
+    if let Some(m) = fuzzy(query, &canvas_name(repos)) {
         return Some(m.hits);
     }
     let lower = query.to_lowercase();
-    path.to_lowercase().contains(&lower).then(Vec::new)
+    repos
+        .iter()
+        .any(|p| p.to_lowercase().contains(&lower))
+        .then(Vec::new)
 }
 
 /// Every row that shows, in order: recent, this folder, its folders.
@@ -121,20 +171,21 @@ pub struct Rows {
 }
 
 impl Rows {
-    /// The rows for `query`, from the recent repos and the folder shown.
-    /// A recent repo fits by name or path, and keeps its place in the
-    /// list; the folder's rows fit by name, best first.
+    /// The rows for `query`, from the recent canvases and the folder
+    /// shown. A recent canvas fits by name or path, and keeps its place
+    /// in the list; the folder's rows fit by name, best first.
     pub fn new(recent: &[Recent], folder: Option<&FolderList>, query: &str) -> Rows {
         let recent = recent
             .iter()
+            .filter(|r| !r.repos.is_empty())
             .filter_map(|r| {
-                let path = norm(&r.path).to_string();
-                let hits = fits(query, &path)?;
+                let hits = fits(query, &r.repos)?;
                 Some(Row {
                     place: Place::Recent,
-                    name: base_name(&path).to_string(),
+                    name: canvas_name(&r.repos),
                     hits,
-                    path,
+                    path: key(&r.repos),
+                    repos: r.repos.clone(),
                     repo: true,
                     gone: r.gone,
                 })
@@ -146,6 +197,7 @@ impl Rows {
             Some(Row {
                 place: Place::Here,
                 path: f.path.clone(),
+                repos: vec![f.path.clone()],
                 name,
                 hits: m.hits,
                 repo: true,
@@ -157,6 +209,10 @@ impl Rows {
                 .into_iter()
                 .map(|f| Row {
                     place: Place::Inside,
+                    repos: match f.item.repo {
+                        true => vec![f.item.path.clone()],
+                        false => Vec::new(),
+                    },
                     path: f.item.path,
                     name: f.item.name,
                     hits: f.hits,
@@ -280,7 +336,7 @@ impl Picks {
 /// Of `picked`, the repos not open in `open` yet: what Add to this
 /// canvas adds.
 pub fn to_add(picked: &[String], open: &[String]) -> Vec<String> {
-    picked
+    repos_in(picked)
         .iter()
         .filter(|p| !open.iter().any(|o| norm(o) == norm(p)))
         .cloned()
@@ -289,7 +345,7 @@ pub fn to_add(picked: &[String], open: &[String]) -> Vec<String> {
 
 /// What the footer says of the picked repos: nothing when none is.
 pub fn picked_note(picked: &[String]) -> String {
-    match picked {
+    match repos_in(picked).as_slice() {
         [] => String::new(),
         [one] => one.clone(),
         many => format!(
@@ -410,7 +466,7 @@ mod tests {
             Recent::new("/r/c", true),
         ];
         let order = recent_order(&["/r/b".to_string()], &recent);
-        let paths: Vec<_> = order.iter().map(|r| r.path.as_str()).collect();
+        let paths: Vec<_> = order.iter().map(|r| r.repos[0].as_str()).collect();
         assert_eq!(paths, ["/r/b", "/r/a", "/r/c"]);
         assert!(order[2].gone);
         // A repo not in the list yet goes on top too.
@@ -443,9 +499,36 @@ mod tests {
         assert_eq!(Rows::new(&recent, Some(&here), "kpd").inside.len(), 1);
         assert!(Rows::new(&recent, Some(&here), "work").inside.is_empty());
         // The letters it found light up in the name.
-        assert_eq!(fits("kpl", "/x/kopling"), Some(vec![0, 2, 3]));
-        assert_eq!(fits("x/k", "/x/kopling"), Some(vec![]));
-        assert_eq!(fits("q", "/x/kopling"), None);
+        let k = vec!["/x/kopling".to_string()];
+        assert_eq!(fits("kpl", &k), Some(vec![0, 2, 3]));
+        assert_eq!(fits("x/k", &k), Some(vec![]));
+        assert_eq!(fits("q", &k), None);
+    }
+
+    #[test]
+    fn a_canvas_of_several_repos_is_one_row() {
+        let both = vec!["/r/api/".to_string(), "/r/web".to_string()];
+        let recent = vec![
+            Recent::canvas(both.clone(), false),
+            Recent::new("/r/api", false),
+        ];
+        let rows = Rows::new(&recent, None, "");
+        assert_eq!(rows.recent.len(), 2);
+        let row = &rows.recent[0];
+        assert_eq!(row.name, "api + web");
+        assert_eq!(row.repos, ["/r/api", "/r/web"]);
+        // Found by either repo's name or path.
+        assert_eq!(Rows::new(&recent, None, "web").recent.len(), 1);
+        assert_eq!(Rows::new(&recent, None, "/r/api").recent.len(), 2);
+        // Picking it picks both repos, each once.
+        let picked = vec![row.path.clone(), "/r/api".to_string()];
+        assert_eq!(super::repos_in(&picked), ["/r/api", "/r/web"]);
+        assert_eq!(picked_note(&picked), "2 repos picked: api, web");
+        assert_eq!(super::to_add(&picked, &["/r/web".to_string()]), ["/r/api"]);
+        // The tab it came from tops the list once, in any order.
+        let order = recent_order(&["/r/web".into(), "/r/api".into()], &recent);
+        assert_eq!(order.len(), 2);
+        assert_eq!(order[0].repos, ["/r/web", "/r/api"]);
     }
 
     #[test]

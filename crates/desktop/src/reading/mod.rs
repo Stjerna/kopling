@@ -15,6 +15,7 @@ pub mod logic;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::*;
 use kopling_canvas::NodeKind;
 
@@ -207,6 +208,47 @@ impl Model {
         cx.notify();
     }
 
+    /// Ticks every file in the reading order, or takes every tick off.
+    /// One call to the server per repo.
+    pub fn set_all_reviewed(&mut self, on: bool, cx: &mut Context<Self>) {
+        let mut sends: HashMap<String, std::collections::BTreeMap<String, Option<String>>> =
+            HashMap::new();
+        let order = self.reading.order.clone();
+        for path in order.iter() {
+            let Some(mark) = self.reading.now.get(path).cloned() else {
+                continue;
+            };
+            let Some(at) = self.at(path) else {
+                continue;
+            };
+            let sent = on.then(|| mark.clone());
+            if on {
+                self.reading.marks.insert(path.clone(), mark);
+            } else {
+                self.reading.marks.remove(path);
+            }
+            sends.entry(at.repo).or_default().insert(at.path, sent);
+        }
+        self.reading.recount();
+        if on {
+            for path in order.iter() {
+                self.tick_done_steps(path, cx);
+                self.tick_flags_of(path, cx);
+            }
+        }
+        let server = self.server.clone();
+        cx.background_spawn(async move {
+            for (repo, set) in sends {
+                if let Err(e) = api::reviewed::set_many(&server, &repo, &set) {
+                    kopling_log::warn!("couldn't save the reviewed marks: {e:#}");
+                }
+            }
+        })
+        .detach();
+        self.refilter(cx);
+        cx.notify();
+    }
+
     /// Ticks a file or takes the tick off. Ticking it opens the next file
     /// not yet reviewed.
     pub fn review_file(&mut self, path: &str, on: bool, cx: &mut Context<Self>) {
@@ -380,6 +422,7 @@ pub fn progress(model: &Entity<Model>, pal: Palette, cx: &App) -> Option<AnyElem
     }
     let done = m.reading.reviewed.len();
     let all = done == total;
+    let menu_model = model.clone();
     let model = model.clone();
     let filled = 48.0 * done as f32 / total as f32;
     let bar = div()
@@ -439,5 +482,27 @@ pub fn progress(model: &Entity<Model>, pal: Palette, cx: &App) -> Option<AnyElem
                 })
             })
     };
+    // Right-click: tick every file, or take every tick off.
+    let button = button.context_menu({
+        let model = menu_model;
+        move |menu, _, _| {
+            let mut menu = menu;
+            if !all {
+                menu = menu.item(crate::right_click::act(
+                    "Mark all reviewed",
+                    &model,
+                    |m, cx| m.set_all_reviewed(true, cx),
+                ));
+            }
+            if done > 0 {
+                menu = menu.item(crate::right_click::act(
+                    "Mark all not reviewed",
+                    &model,
+                    |m, cx| m.set_all_reviewed(false, cx),
+                ));
+            }
+            menu
+        }
+    });
     Some(spot(button, "progress").into_any_element())
 }

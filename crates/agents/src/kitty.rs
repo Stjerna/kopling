@@ -1,5 +1,6 @@
 //! kitty: `kitty @ ls` names every window, and the programs in front in
-//! each. kitty can't say whether an agent is busy.
+//! each. kitty can't say whether an agent is busy. A window whose
+//! screen asks you something counts as waiting for you.
 //!
 //! Only with remote control on. kitty is found at `KITTY_LISTEN_ON`, else
 //! at its sockets in the temp folder (`listen_on unix:/tmp/kitty` makes
@@ -166,6 +167,26 @@ impl Terminal for Kitty<'_> {
             }
         }
         Ok(found)
+    }
+
+    /// The agent in `pane`, waiting for you when its screen asks
+    /// something: Enter would answer it.
+    fn get(&self, pane: &str, cx: &Cx) -> Option<Found> {
+        let (to, id) = split(pane);
+        let json = self.call(to, &["ls"], None).ok()?;
+        let mut found = parse(&json, to, cx)
+            .ok()?
+            .into_iter()
+            .find(|f| f.pane == pane)?;
+        let window = format!("id:{id}");
+        if found.state == State::Untold
+            && self
+                .call(to, &["get-text", "--match", &window], None)
+                .is_ok_and(|s| crate::asks(&s))
+        {
+            found.state = State::Blocked;
+        }
+        Some(found)
     }
 
     /// Pastes `text`, with paste markers when the program asks for them,

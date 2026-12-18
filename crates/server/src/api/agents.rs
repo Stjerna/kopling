@@ -432,6 +432,10 @@ pub(super) async fn start(
     )
 }
 
+/// How long an agent must show, in a terminal that can't tell its
+/// state, before it counts as ready: it may still be drawing a question.
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Waits until the new agent in `pane` is ready for a prompt, or asks
 /// you something first, like whether to trust the folder. Either way it
 /// comes back, once it shows: the tab talks to it from then on.
@@ -439,9 +443,17 @@ fn ready(hosts: &Hosts, host: Host, pane: &str, kind: Kind) -> Result<Agent> {
     use kopling_agents::State;
     let start = std::time::Instant::now();
     let mut seen = None;
+    let mut untold_since = None;
     loop {
         if let Some(agent) = hosts.get(host, pane).filter(|a| a.kind == kind) {
-            if agent.state.free() || agent.state == State::Blocked {
+            let shown = if agent.state == State::Untold {
+                untold_since
+                    .get_or_insert_with(std::time::Instant::now)
+                    .elapsed()
+            } else {
+                std::time::Duration::ZERO
+            };
+            if shows_ready(agent.state, shown) {
                 return Ok(agent);
             }
             if agent.state != State::Unknown {
@@ -452,6 +464,18 @@ fn ready(hosts: &Hosts, host: Host, pane: &str, kind: Kind) -> Result<Agent> {
             return seen.with_context(|| format!("{} didn't start in its new pane.", kind.name()));
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
+/// Whether a new agent in `state` may be talked to now. One whose
+/// terminal can't tell its state must have shown for `shown` past
+/// [`SETTLE`]: its screen says when it asks something, once drawn.
+fn shows_ready(state: kopling_agents::State, shown: std::time::Duration) -> bool {
+    use kopling_agents::State;
+    match state {
+        State::Untold => shown >= SETTLE,
+        State::Blocked => true,
+        s => s.free(),
     }
 }
 
@@ -470,4 +494,29 @@ pub(super) async fn command(Query(q): Query<CommandQuery>) -> Json<String> {
         q.resume.as_deref(),
         &kopling_agents::Commands::load(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SETTLE, shows_ready};
+    use kopling_agents::State;
+    use std::time::Duration;
+
+    #[test]
+    fn an_untold_agent_is_ready_once_its_screen_settled() {
+        assert!(!shows_ready(State::Untold, Duration::ZERO));
+        assert!(!shows_ready(
+            State::Untold,
+            SETTLE - Duration::from_millis(1)
+        ));
+        assert!(shows_ready(State::Untold, SETTLE));
+    }
+
+    #[test]
+    fn a_told_agent_is_ready_when_free_or_asking() {
+        assert!(shows_ready(State::Idle, Duration::ZERO));
+        assert!(shows_ready(State::Blocked, Duration::ZERO));
+        assert!(!shows_ready(State::Working, Duration::ZERO));
+        assert!(!shows_ready(State::Unknown, Duration::ZERO));
+    }
 }

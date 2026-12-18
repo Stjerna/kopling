@@ -1,6 +1,7 @@
 //! WezTerm: `wezterm cli list` names every pane, its tty and folder;
 //! `ps` says what runs in front. WezTerm can't say whether an agent is
-//! busy.
+//! busy. A pane whose screen asks you something counts as waiting for
+//! you.
 //!
 //! Only when the WezTerm app runs: `wezterm cli` never starts it.
 
@@ -12,7 +13,7 @@ use serde::Deserialize;
 
 use crate::kind::Kind;
 use crate::run::run;
-use crate::{Cx, Found, Terminal, fg};
+use crate::{Cx, Found, State, Terminal, fg};
 
 /// How long one `wezterm cli` call may take.
 const LIMIT: Duration = Duration::from_secs(2);
@@ -100,6 +101,20 @@ impl Terminal for WezTerm<'_> {
                 fg::agent(p.pane_id.to_string(), program, cwd, &p.title, cx)
             })
             .collect())
+    }
+
+    /// The agent in `pane`, waiting for you when its screen asks
+    /// something: Enter would answer it.
+    fn get(&self, pane: &str, cx: &Cx) -> Option<Found> {
+        let mut found = self.list(cx).ok()?.into_iter().find(|f| f.pane == pane)?;
+        if found.state == State::Untold
+            && self
+                .call(&["get-text", "--pane-id", pane], None)
+                .is_ok_and(|s| crate::asks(&s))
+        {
+            found.state = State::Blocked;
+        }
+        Some(found)
     }
 
     /// Pastes `text`, with paste markers when the program asks for them,

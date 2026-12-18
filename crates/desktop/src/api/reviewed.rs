@@ -23,3 +23,10 @@ pub fn set(server: &Server, repo: &str, path: &str, mark: Option<&str>) -> Resul
     )?;
     Ok(())
 }
+
+/// Sets or takes off several marks at once, by path in the repo.
+pub fn set_many(server: &Server, repo: &str, set: &BTreeMap<String, Option<String>>) -> Result<()> {
+    let _: BTreeMap<String, String> =
+        server.post_in("/api/reviewed", Some(repo), &json!({ "set": set }))?;
+    Ok(())
+}

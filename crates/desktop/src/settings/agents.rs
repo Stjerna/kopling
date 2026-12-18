@@ -18,9 +18,11 @@ use crate::theme::Palette;
 
 pub fn view(slot: &Slot, window: &mut Window, cx: &mut App) -> AnyView {
     let agents = cx.new(|cx| AgentsPanel::new(slot.server.clone(), cx));
+    let default = cx.new(|cx| super::default_agent::DefaultPanel::new(slot.server.clone(), cx));
     let commands = super::plain::view(slot, data::AGENT_COMMANDS, window, cx);
     cx.new(|_| AgentsSection {
         agents,
+        default,
         commands,
         open: false,
     })
@@ -31,6 +33,8 @@ pub fn view(slot: &Slot, window: &mut Window, cx: &mut App) -> AnyView {
 /// you click **Your own commands**, since few people need them.
 struct AgentsSection {
     agents: Entity<AgentsPanel>,
+    /// The default agent and terminal for comments.
+    default: Entity<super::default_agent::DefaultPanel>,
     /// Plain settings: `agent_commands.*`.
     commands: AnyView,
     /// The commands show.
@@ -59,6 +63,14 @@ impl Render for AgentsSection {
             .flex()
             .flex_col()
             .child(div().flex_1().min_h_0().child(self.agents.clone()))
+            .child(
+                div()
+                    .px_4()
+                    .py_3()
+                    .border_t_1()
+                    .border_color(pal.border)
+                    .child(self.default.clone()),
+            )
             .child(
                 div()
                     .flex()

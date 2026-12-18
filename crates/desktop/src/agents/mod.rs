@@ -8,7 +8,10 @@
 //!
 //! A tab has a connection per repo for its line comments, and one for
 //! the summary's comments: the same, unless you choose another. Closing
-//! the tab forgets them. Each comment you write is sent; nothing else
+//! the tab forgets them. With a default agent and terminal in Settings ›
+//! Agents, each repo starts connected to a new session of it, which
+//! opens with the first comment. The agent that opened the canvas wins
+//! over it. Each comment you write is sent; nothing else
 //! goes to that agent until it answers, or you stop waiting.
 
 pub mod data;
@@ -81,9 +84,49 @@ pub struct State {
     /// Repos whose opener was looked for already: once per tab, so a
     /// disconnect stays.
     openers_tried: std::collections::HashSet<String>,
+    /// The default terminal and agent from Settings › Agents.
+    pub default: Option<(Host, Kind)>,
+    /// Repos the default was given to already: once per tab, so a
+    /// disconnect stays.
+    defaults_given: std::collections::HashSet<String>,
 }
 
 impl State {
+    /// `repo` has a connection you chose, or its opener's: not none, and
+    /// not the default's new session.
+    fn has_own(&self, repo: &str) -> bool {
+        let default = self
+            .default
+            .map(|(host, kind)| Connection::new_session(host, kind));
+        match self.connections.get(repo) {
+            None => false,
+            Some(c) => default.as_ref() != Some(c),
+        }
+    }
+
+    /// Gives each of `repos` with no connection yet a new session of the
+    /// default, when there is one and its terminal is here. Once per
+    /// repo. Whether any got one.
+    fn give_default(&mut self, repos: &[&str]) -> bool {
+        let Some((host, kind)) = self.default else {
+            return false;
+        };
+        if !self.hosts.contains(&host) {
+            return false;
+        }
+        let mut changed = false;
+        for repo in repos {
+            if !self.defaults_given.insert(repo.to_string()) {
+                continue;
+            }
+            if let Entry::Vacant(e) = self.connections.entry(repo.to_string()) {
+                e.insert(Connection::new_session(host, kind));
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Comments can go to agents: kopling's own comments show.
     pub fn on(&self) -> bool {
         self.available == Some(true)
@@ -152,6 +195,15 @@ impl State {
     }
 }
 
+/// The default terminal and agent in Settings › Agents, when both are
+/// set.
+fn default_agent(status: &crate::settings::data::Status) -> Option<(Host, Kind)> {
+    let word = |key: &str| status.settings.iter().find(|s| s.key == key)?.value.clone();
+    let host = serde_json::from_value(word("default_agent.terminal")?).ok()?;
+    let kind = serde_json::from_value(word("default_agent.agent")?).ok()?;
+    Some((host, kind))
+}
+
 /// Why nothing else can go to the agent of `d` yet.
 fn waiting_words(d: &Delivery) -> String {
     let last = match d.about {
@@ -172,10 +224,16 @@ impl Model {
             return;
         };
         let server = self.server.clone();
-        let work = cx.background_spawn(async move { api::agents::list(&server, &repo) });
+        let work = cx.background_spawn(async move {
+            let default = api::settings::get(&server)
+                .ok()
+                .and_then(|s| default_agent(&s));
+            (api::agents::list(&server, &repo), default)
+        });
         cx.spawn(async move |this, cx| {
-            let listed = work.await;
+            let (listed, default) = work.await;
             let _ = this.update(cx, |m, cx| {
+                m.agents.default = default;
                 match listed {
                     Ok(l) => {
                         m.agents.available = Some(l.available);
@@ -186,6 +244,7 @@ impl Model {
                         m.agents.available = Some(false);
                     }
                 }
+                m.give_default_agent(cx);
                 // Its comments show now, or not.
                 m.place_comments(true, cx);
                 m.comments.version += 1;
@@ -200,10 +259,11 @@ impl Model {
     /// opened it, like the one that called `open_canvas`. You can still
     /// change it, or disconnect.
     pub fn connect_openers(&mut self, cx: &mut Context<Self>) {
+        self.give_default_agent(cx);
         let wanted: Vec<(String, api::repo::Opener)> = self
             .repos
             .iter()
-            .filter(|r| !self.agents.connections.contains_key(&r.path))
+            .filter(|r| !self.agents.has_own(&r.path))
             .filter_map(|r| Some((r.path.clone(), r.info.as_ref()?.opener.clone()?)))
             .filter(|(path, _)| !self.agents.openers_tried.contains(path))
             .collect();
@@ -231,11 +291,13 @@ impl Model {
             let _ = this.update(cx, |m, cx| {
                 let mut changed = false;
                 for (repo, c) in found {
-                    // You chose one while it looked: yours stays.
-                    if let Entry::Vacant(e) = m.agents.connections.entry(repo) {
-                        e.insert(c);
-                        changed = true;
+                    // You chose one while it looked: yours stays. The
+                    // default gives way.
+                    if m.agents.has_own(&repo) {
+                        continue;
                     }
+                    m.agents.connections.insert(repo, c);
+                    changed = true;
                 }
                 if changed {
                     m.comments.version += 1;
@@ -244,6 +306,17 @@ impl Model {
             });
         })
         .detach();
+    }
+
+    /// Connects each repo with no connection yet to a new session of the
+    /// default agent in the default terminal, when Settings has one and
+    /// that terminal is here. Once per repo.
+    pub fn give_default_agent(&mut self, cx: &mut Context<Self>) {
+        let repos: Vec<&str> = self.repos.iter().map(|r| r.path.as_str()).collect();
+        if self.agents.give_default(&repos) {
+            self.comments.version += 1;
+            cx.notify();
+        }
     }
 
     /// Reads the sends again, for each repo.
@@ -297,7 +370,9 @@ impl Model {
         let kind = current
             .as_ref()
             .or_else(|| self.agents.connection(&repo, for_))
-            .map_or(Kind::ClaudeCode, |c| c.kind);
+            .map(|c| c.kind)
+            .or(self.agents.default.map(|d| d.1))
+            .unwrap_or(Kind::ClaudeCode);
         self.agents.picker = Some(Picker {
             repo: repo.clone(),
             for_,
@@ -518,5 +593,84 @@ impl Model {
     pub fn sent_to_agent(&mut self, cx: &mut Context<Self>) {
         self.refresh_comments(cx);
         self.refresh_sends(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Connection, Host, Kind, State, default_agent};
+
+    fn state(default: Option<(Host, Kind)>, hosts: &[Host]) -> State {
+        State {
+            default,
+            hosts: hosts.to_vec(),
+            ..State::default()
+        }
+    }
+
+    fn pane(id: &str) -> Connection {
+        Connection {
+            host: Host::Tmux,
+            pane: id.into(),
+            kind: Kind::ClaudeCode,
+            session: None,
+        }
+    }
+
+    #[test]
+    fn the_default_is_read_from_settings() {
+        let status: crate::settings::data::Status = serde_json::from_value(serde_json::json!({
+            "settings": [
+                { "key": "default_agent.agent", "value": "claude_code" },
+                { "key": "default_agent.terminal", "value": "tmux" },
+            ]
+        }))
+        .unwrap();
+        assert_eq!(default_agent(&status), Some((Host::Tmux, Kind::ClaudeCode)));
+        // Both are needed.
+        let half: crate::settings::data::Status = serde_json::from_value(serde_json::json!({
+            "settings": [{ "key": "default_agent.agent", "value": "claude_code" }]
+        }))
+        .unwrap();
+        assert_eq!(default_agent(&half), None);
+    }
+
+    #[test]
+    fn each_repo_gets_the_default_once() {
+        let default = (Host::Tmux, Kind::ClaudeCode);
+        let mut s = state(Some(default), &[Host::Tmux]);
+        assert!(s.give_default(&["/a", "/b"]));
+        let new = Connection::new_session(Host::Tmux, Kind::ClaudeCode);
+        assert_eq!(s.connections.get("/a"), Some(&new));
+        // Disconnected later: it stays so.
+        s.connections.remove("/a");
+        assert!(!s.give_default(&["/a"]));
+        assert_eq!(s.connections.get("/a"), None);
+    }
+
+    #[test]
+    fn a_chosen_agent_is_kept() {
+        let mut s = state(Some((Host::Tmux, Kind::ClaudeCode)), &[Host::Tmux]);
+        s.connections.insert("/a".into(), pane("%3"));
+        assert!(!s.give_default(&["/a"]));
+        assert_eq!(s.connections.get("/a"), Some(&pane("%3")));
+        assert!(s.has_own("/a"));
+    }
+
+    #[test]
+    fn the_default_is_not_the_repos_own() {
+        let mut s = state(Some((Host::Tmux, Kind::ClaudeCode)), &[Host::Tmux]);
+        assert!(!s.has_own("/a"));
+        s.give_default(&["/a"]);
+        assert!(!s.has_own("/a"));
+    }
+
+    #[test]
+    fn no_default_without_its_terminal() {
+        let mut s = state(Some((Host::Kitty, Kind::ClaudeCode)), &[Host::Tmux]);
+        assert!(!s.give_default(&["/a"]));
+        let mut none = state(None, &[Host::Tmux]);
+        assert!(!none.give_default(&["/a"]));
+        assert!(none.connections.is_empty());
     }
 }

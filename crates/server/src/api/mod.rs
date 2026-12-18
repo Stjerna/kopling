@@ -134,6 +134,7 @@ pub(crate) fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/server/stop", post(server::stop))
         .route("/api/desktop", get(desktop::listen))
         .route("/api/desktop/open", post(desktop::open))
+        .route("/api/desktop/pulls", post(desktop::pulls))
         .route("/api/features", get(features::list));
     let routes = routes.merge(host::routes());
     #[cfg(feature = "gitlab")]

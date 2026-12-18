@@ -4,6 +4,7 @@
 //! canvas. On macOS it sends notifications there
 //! too, for the app to show.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,6 +23,14 @@ pub(crate) struct Pull {
     /// Like `owner/repo`.
     pub(crate) repo: String,
     pub(crate) number: u64,
+}
+
+impl Pull {
+    /// Its name in the app's list of open ones: `github.com/owner/repo#7`,
+    /// in lower case.
+    pub(crate) fn key(&self) -> String {
+        format!("{}/{}#{}", self.host, self.repo, self.number).to_lowercase()
+    }
 }
 
 /// What the app gets.
@@ -49,6 +58,9 @@ pub(crate) enum ToApp {
 pub(crate) struct Desktop {
     app: Mutex<Option<(u64, UnboundedSender<ToApp>)>>,
     next: AtomicU64,
+    /// The pull requests open in the app's tabs, by [`Pull::key`]: no
+    /// notification asks for a review of one of them.
+    pulls: Mutex<HashSet<String>>,
 }
 
 impl Desktop {
@@ -66,7 +78,23 @@ impl Desktop {
         let mut app = self.app.lock().unwrap_or_else(|e| e.into_inner());
         if app.as_ref().is_some_and(|(now, _)| *now == id) {
             *app = None;
+            self.pulls.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
+    }
+
+    /// The app says which pull requests its tabs show now.
+    pub(crate) fn set_pulls(&self, keys: impl IntoIterator<Item = String>) {
+        *self.pulls.lock().unwrap_or_else(|e| e.into_inner()) =
+            keys.into_iter().map(|k| k.to_lowercase()).collect();
+    }
+
+    /// Whether a tab in the app shows `pull`.
+    #[cfg_attr(not(any(feature = "github", feature = "gitlab")), allow(dead_code))]
+    pub(crate) fn shows(&self, pull: &Pull) -> bool {
+        self.pulls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&pull.key())
     }
 
     /// Whether an app listens.
@@ -123,6 +151,23 @@ mod tests {
             new_rx.try_recv().unwrap(),
             ToApp::Open(Some(vec![PathBuf::from("/a")]))
         );
+    }
+
+    #[test]
+    fn a_pull_request_open_in_a_tab_is_known_until_the_app_leaves() {
+        let desktop = Desktop::default();
+        let (id, _rx) = desktop.listen();
+        let pull = Pull {
+            kind: kopling_hosts::HostKind::GitHub,
+            host: "github.com".into(),
+            repo: "Me/App".into(),
+            number: 7,
+        };
+        assert!(!desktop.shows(&pull));
+        desktop.set_pulls(["github.com/me/app#7".to_string()]);
+        assert!(desktop.shows(&pull));
+        desktop.leave(id);
+        assert!(!desktop.shows(&pull));
     }
 
     #[test]

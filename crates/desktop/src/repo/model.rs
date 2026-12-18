@@ -236,7 +236,26 @@ impl Model {
             diff_view: Default::default(),
         };
         this.reload(cx);
+        this.remember_canvas(cx);
+        // Its pull requests leave the server's list with it.
+        let id = cx.entity_id();
+        cx.on_release(move |m: &mut Model, cx| {
+            crate::github::open_pulls::forget(id, m.server.clone(), cx)
+        })
+        .detach();
         this
+    }
+
+    /// Puts this canvas's repos on top of the start page's Recent list.
+    pub(crate) fn remember_canvas(&self, cx: &mut Context<Self>) {
+        let repos: Vec<String> = self.repos.iter().map(|r| r.path.clone()).collect();
+        let server = self.server.clone();
+        cx.background_spawn(async move {
+            crate::home::canvases::remember(&repos, || {
+                crate::api::repo::recent(&server).unwrap_or_default()
+            });
+        })
+        .detach();
     }
 
     /// The first repo: the only one, for now.
@@ -345,6 +364,7 @@ impl Model {
             self.load_marks(cx);
             crate::diff_view::loaded(self, cx);
         }
+        crate::github::open_pulls::tell(self, cx);
         // Comments' paths take the repos' keys, which may be new.
         self.place_comments(false, cx);
         self.sync_review(cx);

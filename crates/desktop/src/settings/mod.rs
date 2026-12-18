@@ -23,6 +23,7 @@
 pub mod about;
 pub mod agents;
 pub mod data;
+pub mod default_agent;
 pub mod dialog;
 pub mod github;
 pub mod gitlab;

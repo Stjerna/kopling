@@ -1,15 +1,15 @@
-//! The repo picker's view: a field to find a repo, the recent repos,
+//! The repo picker's view: a field to find a repo, the recent canvases,
 //! the folder shown and its folders, and a footer to open what was
 //! picked.
 //!
 //! Keys, in the field: ↓ and ↑ move through the rows that show, Enter
 //! opens a repo or goes into a folder. Esc closes the dialog.
 //!
-//! The recent list has every repo opened before, and scrolls. The field
-//! narrows it by name or path, and the folder's rows by name. Esc clears
-//! it. A repo whose folder is gone shows greyed, and can't open.
-//! On a start tab, a click opens a repo, and the repos of the tab it
-//! came from top the list.
+//! The recent list has every canvas opened before, one repo or several,
+//! and scrolls. The field narrows it by name or path, and the folder's
+//! rows by name. Esc clears it. A canvas with a folder that is gone shows
+//! greyed, and can't open. On a start tab, a click opens a canvas, and
+//! the canvas of the tab it came from tops the list.
 //!
 //! It picks several repos: a click picks one, Ctrl+click (Cmd+click on a Mac)
 //! adds or drops one, Shift+click picks the run from the last click. They
@@ -24,6 +24,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use super::canvases;
 use super::rows::{self, Picks, Place, Recent, Row, Rows, parent_of};
 use super::{How, OnOpen, check};
 use crate::api;
@@ -50,9 +51,9 @@ pub struct Picker {
     /// What Enter and a double-click do.
     prefer: How,
     on_open: OnOpen,
-    /// Every repo opened before, newest first, as the server keeps them.
+    /// Every canvas opened before, newest first.
     recent: Vec<Recent>,
-    /// On top of the recent list: the repos of the tab a start tab came
+    /// On top of the recent list: the canvas of the tab a start tab came
     /// from.
     first: Vec<String>,
     /// On a start tab: a plain click on a repo opens it.
@@ -241,16 +242,24 @@ impl Picker {
         cx.notify();
     }
 
-    /// Every repo opened before, and whether its folder is still there.
+    /// Every canvas opened before, and whether its folders are still
+    /// there. Before the app kept any, each recent repo is one.
     fn load_recent(&mut self, cx: &mut Context<Self>) {
         let server = self.server.clone();
         let work = cx.background_spawn(async move {
-            let list = api::repo::recent(&server)?;
+            let kept = canvases::file().and_then(|f| canvases::read(&f));
+            let list = match kept {
+                Some(list) => list,
+                None => api::repo::recent(&server)?
+                    .into_iter()
+                    .map(|p| vec![p])
+                    .collect(),
+            };
             anyhow::Ok(
                 list.into_iter()
-                    .map(|p| {
-                        let gone = !std::path::Path::new(&p).is_dir();
-                        Recent::new(p, gone)
+                    .map(|repos| {
+                        let gone = repos.iter().any(|p| !std::path::Path::new(p).is_dir());
+                        Recent::canvas(repos, gone)
                     })
                     .collect::<Vec<_>>(),
             )
@@ -318,7 +327,7 @@ impl Picker {
         };
         let (path, repo) = (row.path.clone(), row.repo);
         if row.gone {
-            self.show_note(rows::why_not(&path, None, ""), cx);
+            self.show_note(gone_note(row), cx);
         } else if repo {
             self.choose(path, window, cx);
         } else {
@@ -346,13 +355,17 @@ impl Picker {
         self.current.len() > 1
     }
 
-    /// Enter or a double-click on a repo: opens it as the picker
-    /// prefers, or adds it to a workspace.
+    /// Enter or a double-click on a repo or a recent canvas: opens it as
+    /// the picker prefers, or adds it to a workspace.
     fn choose(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let repos = rows::repos_in(&[path]);
         if !self.workspace() {
-            self.open(vec![path], self.prefer, window, cx);
-        } else if !self.is_current(&path) {
-            self.open(vec![path], How::Add, window, cx);
+            self.open(repos, self.prefer, window, cx);
+        } else {
+            let to_add = rows::to_add(&repos, &self.current);
+            if !to_add.is_empty() {
+                self.open(to_add, How::Add, window, cx);
+            }
         }
     }
 
@@ -392,15 +405,17 @@ impl Picker {
     fn open_picked(&mut self, how: How, window: &mut Window, cx: &mut Context<Self>) {
         let paths = match how {
             How::Add => rows::to_add(&self.picks.picked, &self.current),
-            _ => self.picks.picked.clone(),
+            _ => rows::repos_in(&self.picks.picked),
         };
         self.open(paths, how, window, cx);
     }
 
+    /// Whether every repo of `path`, a repo's path or a canvas's key, is
+    /// on the canvas now.
     fn is_current(&self, path: &str) -> bool {
-        self.current
+        rows::repos_in(&[path.to_string()])
             .iter()
-            .any(|c| rows::norm(c) == rows::norm(path))
+            .all(|p| self.current.iter().any(|c| rows::norm(c) == rows::norm(p)))
     }
 
     /// The right-click menu of a row: open a repo here, in a new tab or
@@ -413,6 +428,7 @@ impl Picker {
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
         let this = cx.entity().downgrade();
         let path = row.path.clone();
+        let several = row.repos.len() > 1;
         let (repo, gone, recent) = (row.repo, row.gone, row.place == Place::Recent);
         let (workspace, current) = (self.workspace(), self.is_current(&row.path));
         // A start tab has no canvas to add to.
@@ -434,22 +450,24 @@ impl Picker {
             } else if !gone && !current {
                 if !workspace {
                     menu = menu.item(item("Open here", |p, path, w, cx| {
-                        p.open(vec![path], How::Here, w, cx)
+                        p.open(rows::repos_in(&[path]), How::Here, w, cx)
                     }));
                 }
                 menu = menu.item(item("Open in new tab", |p, path, w, cx| {
-                    p.open(vec![path], How::NewTab, w, cx)
+                    p.open(rows::repos_in(&[path]), How::NewTab, w, cx)
                 }));
                 if canvas {
                     menu = menu.item(item("Add to this canvas", |p, path, w, cx| {
-                        p.open(vec![path], How::Add, w, cx)
+                        let to_add = rows::to_add(&[path], &p.current);
+                        p.open(to_add, How::Add, w, cx)
                     }));
                 }
             }
             if !menu.is_empty() {
                 menu = menu.separator();
             }
-            menu = menu.item(crate::right_click::copy("Copy path", path.clone()));
+            let copy = if several { "Copy paths" } else { "Copy path" };
+            menu = menu.item(crate::right_click::copy(copy, path.clone()));
             match recent {
                 true => menu.item(item("Remove from recent", |p, path, _, cx| {
                     p.forget(path, cx)
@@ -459,13 +477,13 @@ impl Picker {
         }
     }
 
-    /// Takes `path` off the recent repos, and lists them again.
-    fn forget(&mut self, path: String, cx: &mut Context<Self>) {
-        let server = self.server.clone();
-        let work = cx.background_spawn(async move { api::repo::forget(&server, &path) });
+    /// Takes the canvas `key` off the recent list, and lists it again.
+    fn forget(&mut self, key: String, cx: &mut Context<Self>) {
+        let repos = rows::repos_in(&[key]);
+        let work = cx.background_spawn(async move { canvases::forget(&repos) });
         cx.spawn(async move |this, cx| {
             if let Err(e) = work.await {
-                kopling_log::warn!("couldn't take the repo off the recent list: {e:#}");
+                kopling_log::warn!("couldn't take the canvas off the recent list: {e:#}");
             }
             let _ = this.update(cx, |this, cx| this.load_recent(cx));
         })
@@ -524,7 +542,7 @@ impl Picker {
                 )
             })
             .when(row.place == Place::Recent, |el| {
-                el.child(path_line(&row.path, pal, cx))
+                el.child(path_line(&row.repos, pal, cx))
             })
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 // On a start tab a plain click opens it, as a browser's
@@ -555,7 +573,7 @@ impl Picker {
         pal: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let path = row.path.clone();
+        let note = gone_note(row);
         let el = div()
             .id(("row", i))
             .flex()
@@ -586,11 +604,9 @@ impl Picker {
                     .text_size(px(12.0))
                     .child("Folder is gone"),
             )
-            .child(path_line(&row.path, pal, cx))
+            .child(path_line(&row.repos, pal, cx))
             .tooltip(crate::widgets::note("This folder was moved or deleted", ""))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.show_note(rows::why_not(&path, None, ""), cx)
-            }));
+            .on_click(cx.listener(move |this, _, _, cx| this.show_note(note.clone(), cx)));
         let menu = self.row_menu(row, cx);
         spot(el.context_menu(menu), format!("row:{i}")).into_any_element()
     }
@@ -618,7 +634,7 @@ impl Picker {
             .collect()
     }
 
-    /// The recent repos: a list that scrolls.
+    /// The recent canvases: a list that scrolls.
     fn recent(&self, pal: Palette, cx: &mut Context<Self>) -> Option<Div> {
         if self.recent.is_empty() && self.first.is_empty() {
             return None;
@@ -632,7 +648,7 @@ impl Picker {
                 .py(px(6.0))
                 .text_color(pal.muted)
                 .child(match filtering {
-                    true => "No recent repo matches.",
+                    true => "No recent canvas matches.",
                     false => "Nothing here matches.",
                 })
         });
@@ -783,7 +799,7 @@ impl Picker {
     fn footer(&self, pal: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let picked = &self.picks.picked;
         let none = picked.is_empty();
-        let many = picked.len() > 1;
+        let many = rows::repos_in(picked).len() > 1;
         let busy = self.opening.is_some();
         let tab = !self.current.is_empty();
         let to_add = rows::to_add(picked, &self.current);
@@ -944,8 +960,19 @@ impl Render for Picker {
     }
 }
 
-/// A recent repo's path, under its name, cut short with … when long.
-fn path_line(path: &str, pal: Palette, cx: &App) -> Div {
+/// Why a recent canvas with a folder that is gone can't open.
+fn gone_note(row: &Row) -> String {
+    let gone = row
+        .repos
+        .iter()
+        .find(|p| !std::path::Path::new(p).is_dir())
+        .unwrap_or(&row.path);
+    rows::why_not(gone, None, "")
+}
+
+/// A recent canvas's repo paths, under its name, cut short with … when
+/// long.
+fn path_line(repos: &[String], pal: Palette, cx: &App) -> Div {
     div()
         .w_full()
         .overflow_hidden()
@@ -954,7 +981,7 @@ fn path_line(path: &str, pal: Palette, cx: &App) -> Div {
         .text_color(pal.muted)
         .text_size(px(12.0))
         .font_family(cx.theme().mono_font_family.clone())
-        .child(path.to_string())
+        .child(repos.join(", "))
 }
 
 /// A section's title, like Recent or Browse.

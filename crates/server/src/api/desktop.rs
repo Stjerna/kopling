@@ -166,6 +166,22 @@ pub(super) async fn open(
     })
 }
 
+#[derive(Deserialize)]
+pub(super) struct OpenPulls {
+    /// Like `github.com/owner/repo#7`.
+    pulls: Vec<String>,
+}
+
+/// The app says which pull requests its tabs show: no notification asks
+/// for a review of one of them.
+pub(super) async fn pulls(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<OpenPulls>,
+) -> Json<serde_json::Value> {
+    state.desktop.set_pulls(body.pulls);
+    Json(serde_json::json!({}))
+}
+
 /// The repo's root, so the app finds the tab it already has.
 fn root_of(path: &Path) -> Option<PathBuf> {
     kopling_git::repo_root(&kopling_git::open_repo(path).ok()?).ok()

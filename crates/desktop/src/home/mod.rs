@@ -8,6 +8,7 @@
 //! The picker doesn't open tabs itself: it checks the repo, then hands
 //! it to the window (`app.rs`) with an [`OnOpen`].
 
+pub mod canvases;
 pub mod picker;
 pub mod rows;
 

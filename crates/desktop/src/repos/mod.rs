@@ -128,6 +128,7 @@ impl Model {
         self.steps.reset();
         self.filters.refits += 1;
         self.reload(cx);
+        self.remember_canvas(cx);
         cx.notify();
     }
 }

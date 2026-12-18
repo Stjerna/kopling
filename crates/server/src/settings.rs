@@ -73,6 +73,12 @@ pub struct Settings {
     /// `agent_commands.claude_code` and so on.
     #[serde(default, skip_serializing_if = "AgentCommands::is_empty")]
     pub agent_commands: AgentCommands,
+    /// The agent and terminal a canvas's comments go to before you
+    /// choose: a new session of it opens with the first comment. The
+    /// desktop app reads it; Settings › Agents sets each, as
+    /// `default_agent.agent` and `default_agent.terminal`.
+    #[serde(default, skip_serializing_if = "DefaultAgent::is_empty")]
+    pub default_agent: DefaultAgent,
     /// What narrows the pull requests waiting for your review, on the
     /// home screen and for notifications. The desktop app sets it.
     #[cfg(feature = "github")]
@@ -127,6 +133,36 @@ pub struct AgentCommands {
 impl AgentCommands {
     pub fn is_empty(&self) -> bool {
         self == &AgentCommands::default()
+    }
+}
+
+/// The default agent and terminal for comments, by their ids, like
+/// `claude_code` and `tmux`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DefaultAgent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
+}
+
+impl DefaultAgent {
+    pub fn is_empty(&self) -> bool {
+        self == &DefaultAgent::default()
+    }
+}
+
+/// The agents a default can name.
+const AGENTS: &[&str] = &["claude_code", "codex", "opencode", "pi"];
+/// The terminals a default can name.
+const TERMINALS: &[&str] = &["rex", "herdr", "tmux", "wezterm", "kitty"];
+
+/// One of `known`, as the page sends it.
+fn one_of(value: Value, known: &[&str]) -> Result<Value> {
+    match value.as_str() {
+        Some(id) if known.contains(&id) => Ok(value),
+        _ => bail!("one of {}", known.join(", ")),
     }
 }
 
@@ -408,6 +444,19 @@ pub const PLAIN: &[Plain] = &[
         restart: false,
         tidy: agent_command,
     },
+    // Settings › Agents: where comments go before you choose.
+    Plain {
+        key: "default_agent.agent",
+        default: || Value::Null,
+        restart: false,
+        tidy: |value| one_of(value, AGENTS),
+    },
+    Plain {
+        key: "default_agent.terminal",
+        default: || Value::Null,
+        restart: false,
+        tidy: |value| one_of(value, TERMINALS),
+    },
     // Only builds with GitHub show it, but every build reads it.
     Plain {
         key: "clone_dir",
@@ -633,6 +682,21 @@ mod tests {
                 .agent_commands;
         assert_eq!(set.claude_code.as_deref(), Some("acme-claude"));
         assert!(alone::<Settings>("agent_commands", &json!({"cursor": "x"})).is_err());
+    }
+
+    #[test]
+    fn a_default_agent_names_a_known_one() {
+        assert_eq!(one_of(json!("tmux"), TERMINALS).unwrap(), json!("tmux"));
+        assert!(one_of(json!("zellij"), TERMINALS).is_err());
+        assert!(one_of(json!(3), AGENTS).is_err());
+        let set = alone::<Settings>(
+            "default_agent",
+            &json!({"agent": "claude_code", "terminal": "tmux"}),
+        )
+        .unwrap()
+        .default_agent;
+        assert_eq!(set.agent.as_deref(), Some("claude_code"));
+        assert!(alone::<Settings>("default_agent", &json!({"shell": "x"})).is_err());
     }
 
     #[test]

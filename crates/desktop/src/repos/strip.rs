@@ -1,7 +1,7 @@
 //! The repo chips in the top bar, for a canvas with several repos: a dot
 //! in the repo's color, its name, a dot for uncommitted changes, its
 //! range, and a ✕ on the corner while pointed at. A click opens that
-//! repo's range drawer. **+ Add repo** after them opens the picker.
+//! repo's range drawer. The chip of the repo whose file is open is lit. **+ Add repo** after them opens the picker.
 
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder;
@@ -67,6 +67,8 @@ pub fn strip(model: &Entity<Model>, pal: Palette, cx: &App) -> Option<Div> {
         return None;
     }
     let open = m.range_open().then_some(m.range.repo);
+    // The repo of the file open now, lit too.
+    let focused = m.selected.as_deref().and_then(|p| m.part_of(p));
     let chips = m.repos.iter().enumerate().map(|(i, r)| {
         let color = pal.repos[i % pal.repos.len()];
         let label = r
@@ -76,7 +78,7 @@ pub fn strip(model: &Entity<Model>, pal: Palette, cx: &App) -> Option<Div> {
             .map(|r| r.label())
             .unwrap_or_else(|| "Loading…".into());
         let dirty = r.info.as_ref().is_some_and(|i| i.dirty);
-        let lit = open == Some(i);
+        let lit = open == Some(i) || focused == Some(i);
         let pick = model.clone();
         let remove = model.clone();
         let hover = model.clone();

@@ -4,6 +4,38 @@ Each release lists what was added, changed or removed. The release
 script copies the section for the tag into the release notes, and
 stops if there is none.
 
+## v0.53.0
+
+### Added
+
+- Right-click the reviewed count in the top bar: **Mark all reviewed**,
+  or **Mark all not reviewed**.
+- A default agent and terminal for comments, in **Settings › Agents ›
+  Default for comments**. Pick one of each, like Claude Code in tmux.
+  Then a canvas's comments and summary go to a new session of it,
+  which opens with your first comment. You can still pick another
+  session in the canvas.
+
+### Changed
+
+- **Recent** on the start page lists the canvases you opened, not
+  single repos. A canvas of several repos is one row, and opens them
+  together again.
+- On a canvas of several repos, the chip in the top bar of the open
+  file's repo is lit.
+- No notification asks for a review of a pull request that a tab shows
+  already.
+
+### Fixed
+
+- Pi now shows in Rex, also when it runs under `node`, like with a
+  Copilot subscription. Before, its sessions weren't found.
+- A new agent session in tmux now starts when your shell is fish.
+  Before, kopling couldn't find it and the comment didn't go.
+- When a new agent asks something first, like whether to trust the
+  folder, your comment waits until you answer in tmux, WezTerm or
+  kitty. Before, the comment could answer it, and close Claude Code.
+
 ## v0.52.0
 
 ### Added

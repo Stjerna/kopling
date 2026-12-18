@@ -22,6 +22,7 @@ pub mod lists;
 pub mod logic;
 pub mod look;
 pub mod open;
+pub mod open_pulls;
 pub mod review;
 
 use std::rc::Rc;

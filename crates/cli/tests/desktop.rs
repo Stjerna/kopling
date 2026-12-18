@@ -242,3 +242,14 @@ fn an_app_that_quit_is_gone() {
     let out = s.run(&[]);
     assert!(!out.contains("Opened in the desktop app."), "{out}");
 }
+
+#[test]
+fn the_app_tells_the_pull_requests_its_tabs_show() {
+    let s = setup();
+    let _stop = Stopper(&s.fixture);
+    let body = serde_json::json!({ "pulls": ["github.com/me/app#7"] });
+    let reply = s.server.post("/api/desktop/pulls", &body.to_string());
+    assert_eq!(reply.json(), serde_json::json!({}));
+    let wrong = s.server.post("/api/desktop/pulls", r#"{"pulls": 7}"#);
+    assert!(wrong.status >= 400, "{}", wrong.status);
+}

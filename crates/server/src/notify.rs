@@ -539,6 +539,7 @@ async fn review_requests(state: Arc<AppState>, seen: Arc<Mutex<Seen>>, show: Arc
         if !off {
             let seen = seen.clone();
             let show = show.clone();
+            let state = state.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 for (host, prs) in crate::api::review_requested() {
                     let Ok(prs) = prs else {
@@ -546,6 +547,10 @@ async fn review_requests(state: Arc<AppState>, seen: Arc<Mutex<Seen>>, show: Arc
                     };
                     let notices = lock(&seen).review_requests(host, &prs);
                     for notice in notices {
+                        // A tab shows it already: you know.
+                        if notice.pull.as_ref().is_some_and(|p| state.desktop.shows(p)) {
+                            continue;
+                        }
                         send(&*show, notice);
                     }
                 }
