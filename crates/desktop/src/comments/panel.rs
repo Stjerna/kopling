@@ -53,7 +53,7 @@ impl CommentsPanel {
                 lines: vec![line],
                 side: Some(side),
             };
-            let _ = self.diff.update(cx, |d, _| d.open_when_shown(jump));
+            let _ = self.diff.update(cx, |d, cx| d.open_when_shown(jump, cx));
             self.model.update(cx, |m, cx| m.leave_step_for(path, cx));
             return;
         }

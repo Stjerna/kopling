@@ -294,7 +294,11 @@ impl Model {
 
     /// **N** and **P**: the next or the previous file in the walk.
     fn step_file(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let walk = self.walk();
+        // On the Standard view's page, in the page's order.
+        let walk = match self.standard.on {
+            true => self.standard.files.clone(),
+            false => self.walk(),
+        };
         let at = self
             .selected
             .as_ref()

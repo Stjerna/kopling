@@ -284,6 +284,10 @@ impl Model {
         let Some(setup) = self.tutorial.tour.as_ref().map(|t| t.step().setup) else {
             return;
         };
+        // The tour shows the canvas: in this tab only, not saved.
+        if self.standard.on {
+            self.standard.on = false;
+        }
         match setup {
             Setup::Nothing => {}
             Setup::Canvas => self.tour_canvas(cx),

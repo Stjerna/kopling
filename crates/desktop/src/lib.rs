@@ -55,6 +55,7 @@ pub mod server;
 pub mod settings;
 pub mod shell_path;
 pub mod shortcuts;
+pub mod standard;
 pub mod status;
 pub mod steps;
 pub mod stopped;

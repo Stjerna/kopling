@@ -243,7 +243,7 @@ impl DiffPanel {
         }
     }
 
-    pub(super) fn close_uses(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close_uses(&mut self, cx: &mut Context<Self>) {
         if self.uses.take().is_some() {
             cx.notify();
         }
@@ -307,7 +307,7 @@ impl DiffPanel {
 
     /// Its keys while it is open, taken before the panel's and the
     /// canvas's: the arrows, Tab and Enter, and Esc.
-    pub(super) fn uses_keys<E: InteractiveElement>(el: E, this: &Entity<Self>) -> E {
+    pub(crate) fn uses_keys<E: InteractiveElement>(el: E, this: &Entity<Self>) -> E {
         let open = |p: &Entity<Self>, cx: &App| p.read(cx).uses.is_some();
         let on_key = {
             let this = this.clone();
@@ -369,7 +369,7 @@ impl DiffPanel {
     }
 
     /// The list, over everything, when it is open.
-    pub(super) fn uses_menu(
+    pub(crate) fn uses_menu(
         &self,
         pal: Palette,
         mono: SharedString,

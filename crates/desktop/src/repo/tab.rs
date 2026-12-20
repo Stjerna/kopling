@@ -59,6 +59,8 @@ pub struct Tab {
     filters: Entity<crate::filters::FilterPanel>,
     history: Entity<crate::live::panel::HistoryPanel>,
     summary: Entity<crate::summary::panel::SummaryPanel>,
+    /// The Standard view's page, in the canvas's place while it shows.
+    page: Entity<crate::standard::page::Page>,
     focus: FocusHandle,
     resize: Option<Resize>,
     _model: Subscription,
@@ -102,6 +104,7 @@ impl Tab {
         let summary = cx.new(|cx| {
             crate::summary::panel::SummaryPanel::new(model.clone(), files.downgrade(), cx)
         });
+        let page = cx.new(|cx| crate::standard::page::Page::new(model.clone(), cx));
         let observe = cx.observe(&model, |_, _, cx| cx.notify());
         model.update(cx, |m, cx| m.load_editors(cx));
         Tab {
@@ -112,6 +115,7 @@ impl Tab {
             filters,
             history,
             summary,
+            page,
             focus,
             resize: None,
             _model: observe,
@@ -146,6 +150,11 @@ impl Tab {
         self.files.clone()
     }
 
+    /// The Standard view's page.
+    pub fn page(&self) -> Entity<crate::standard::page::Page> {
+        self.page.clone()
+    }
+
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.model.update(cx, |m, cx| m.reload(cx));
     }
@@ -164,8 +173,10 @@ impl Tab {
                 left: true,
             });
         }
-        // In Diff the cards show the code: no file panel.
-        let diff = self.model.read(cx).options.grouping == kopling_canvas::Grouping::Diff;
+        // In Diff the cards show the code, and the Standard view's page
+        // shows every file: no file panel.
+        let m = self.model.read(cx);
+        let diff = m.options.grouping == kopling_canvas::Grouping::Diff || m.standard.on;
         if self.files.read(cx).is_open() && !diff {
             // About half the window. In close-up, about two thirds, with
             // its own width kept.
@@ -405,6 +416,14 @@ impl Render for Tab {
             if left { lefts.push(el) } else { sides.push(el) }
         }
         let toasts = self.toasts(pal, cx);
+        let standard = self.model.read(cx).standard.on;
+        // The page, or the canvas: drawn again only when it notifies, as
+        // the canvas does each frame it moves, not each frame something
+        // else moves, like the language servers' spinner.
+        let main: AnyView = match standard {
+            true => self.page.clone().into(),
+            false => self.canvas.clone().into(),
+        };
         div()
             .id("tab")
             // With a dialog open, keys you type and arrows don't reach
@@ -423,8 +442,11 @@ impl Render for Tab {
             // No background: the window's is behind it. Each layer that
             // fills the window costs the GPU time on every frame.
             // The keys, one line per view that takes some.
-            .map(|el| CanvasView::keys(el, &self.canvas))
-            .map(|el| DiffPanel::keys(el, &self.files, cx))
+            .map(|el| match standard {
+                true => crate::standard::page::keys(el, &self.page, cx),
+                false => DiffPanel::keys(CanvasView::keys(el, &self.canvas), &self.files, cx),
+            })
+            .map(|el| crate::standard::keys(el, &self.model))
             .map(|el| crate::range::keys(el, &self.model, cx))
             .map(|el| crate::find::keys(el, &self.model, cx))
             .map(|el| crate::grouping::keys(el, &self.model))
@@ -470,10 +492,7 @@ impl Render for Tab {
                             .min_w_0()
                             .h_full()
                             .relative()
-                            .child(
-                                AnyView::from(self.canvas.clone())
-                                    .cached(StyleRefinement::default().size_full()),
-                            )
+                            .child(main.cached(StyleRefinement::default().size_full()))
                             .children(crate::progress::top_bar(&self.model, pal, cx)),
                     )
                     .children(sides),

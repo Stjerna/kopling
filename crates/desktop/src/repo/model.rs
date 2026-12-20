@@ -142,6 +142,7 @@ pub struct Model {
     pub progress: crate::progress::State,
     pub viewed: crate::viewed::State,
     pub diff_view: crate::diff_view::State,
+    pub standard: crate::standard::State,
 }
 
 /// What a load brings.
@@ -234,6 +235,7 @@ impl Model {
             progress: Default::default(),
             viewed: crate::viewed::State::new(cx),
             diff_view: Default::default(),
+            standard: crate::standard::State::new(cx),
         };
         this.reload(cx);
         this.remember_canvas(cx);

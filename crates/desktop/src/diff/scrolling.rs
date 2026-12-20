@@ -6,7 +6,10 @@ use super::*;
 impl DiffPanel {
     /// How many rows the sections take, above the diff's.
     pub(super) fn above(&self) -> usize {
-        self.sections.items.len()
+        match &self.embed {
+            Some(e) => e.start.get(),
+            None => self.sections.items.len(),
+        }
     }
 
     /// The first line of code that shows, at least half of it. `None`
@@ -70,7 +73,7 @@ impl DiffPanel {
     /// Scrolls `dy` pixels down, or up when less than zero, gliding
     /// there over a few frames. Pressed again on the way, it goes on from
     /// where the glide was headed.
-    pub(super) fn glide_by(&mut self, dy: f32, cx: &mut Context<Self>) {
+    pub(crate) fn glide_by(&mut self, dy: f32, cx: &mut Context<Self>) {
         let handle = self.scroll.0.borrow().base_handle.clone();
         let (at, max) = (handle.offset(), handle.max_offset());
         let (mut glide, last) = match self.glide.take() {
@@ -87,7 +90,7 @@ impl DiffPanel {
     }
 
     /// Moves a key's glide on by a frame.
-    pub(super) fn glide_frame(&mut self, window: &mut Window) {
+    pub(crate) fn glide_frame(&mut self, window: &mut Window) {
         let Some((mut glide, last, set)) = self.glide.take() else {
             return;
         };
@@ -108,12 +111,12 @@ impl DiffPanel {
     }
 
     /// How far a page scrolls: the panel's height, less two rows.
-    pub(super) fn page(&self) -> f32 {
+    pub(crate) fn page(&self) -> f32 {
         let height = self.scroll.0.borrow().base_handle.bounds().size.height;
         (height.as_f32() - ROW * 2.0).max(STEP)
     }
 
-    pub(super) fn set_following(&mut self, on: bool, cx: &mut Context<Self>) {
+    pub(crate) fn set_following(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.following != on {
             self.following = on;
             cx.notify();

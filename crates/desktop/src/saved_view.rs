@@ -45,8 +45,19 @@ pub fn line_names(cx: &App) -> crate::link_names::Shown {
     crate::link_names::Shown::from_key(saved(cx).line_names.as_deref())
 }
 
+/// Whether tabs open in the Standard view, as saved. Off when unset:
+/// the first-run setup turns it on for new users.
+pub fn standard(cx: &App) -> bool {
+    saved(cx).standard.unwrap_or(false)
+}
+
+/// The Standard view's file order, as saved. Folders by default.
+pub fn file_order(cx: &App) -> crate::standard::logic::Order {
+    crate::standard::logic::Order::from_key(saved(cx).file_order.as_deref())
+}
+
 /// Saves the switches set in `change` (`findings`, `outside`,
-/// `unchanged_links`, `line_names`):
+/// `unchanged_links`, `line_names`, `standard`, `file_order`):
 /// here at once, for the other tabs, and to the server in the
 /// background.
 pub fn save_flag(server: &Server, change: SavedView, cx: &mut App) {
@@ -62,6 +73,12 @@ pub fn save_flag(server: &Server, change: SavedView, cx: &mut App) {
     }
     if change.line_names.is_some() {
         saved.line_names = change.line_names.clone();
+    }
+    if change.standard.is_some() {
+        saved.standard = change.standard;
+    }
+    if change.file_order.is_some() {
+        saved.file_order = change.file_order.clone();
     }
     let server = server.clone();
     cx.background_spawn(async move {

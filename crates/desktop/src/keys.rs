@@ -44,6 +44,7 @@ actions!(
         ToggleSummary,
         GroupBy,
         GroupByBack,
+        ToggleStandard,
         OpenInEditor,
         WholeFile,
         NextCommit,
@@ -298,6 +299,12 @@ pub const KEYS: &[Key] = &[
         &["shift+b"],
         "Step back through Flow, Folders and Diff",
         || Box::new(GroupByBack),
+    ),
+    key(
+        "toggle-standard",
+        &["v"],
+        "Switch between the Standard view and the canvas",
+        || Box::new(ToggleStandard),
     ),
     key(
         "open-in-editor",

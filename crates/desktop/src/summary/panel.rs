@@ -202,7 +202,7 @@ impl SummaryPanel {
                     lines: links::line_list(lines, links::MAX_LINES),
                     side: None,
                 };
-                let _ = self.diff.update(cx, |d, _| d.open_when_shown(jump));
+                let _ = self.diff.update(cx, |d, cx| d.open_when_shown(jump, cx));
             }
             self.model.update(cx, |m, cx| m.leave_step_for(path, cx));
             return;

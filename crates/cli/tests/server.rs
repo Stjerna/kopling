@@ -862,6 +862,14 @@ fn the_view_is_saved_in_the_settings_file() {
     assert_eq!(server.get("/api/view").json(), saved["view"]);
     let bad = server.post("/api/view", r#"{"group_by":"tree"}"#);
     assert_eq!(bad.status, 422);
+    // The Standard view, its file order and the tree's width.
+    let body = r#"{"standard":true,"file_order":"reading","widths":{"tree":320}}"#;
+    assert_eq!(server.post("/api/view", body).status, 200);
+    let view = server.get("/api/view").json();
+    assert_eq!(view["standard"], true);
+    assert_eq!(view["file_order"], "reading");
+    assert_eq!(view["widths"]["tree"], 320);
+    assert_eq!(view["group_by"], "folder");
 }
 
 #[test]
@@ -884,7 +892,19 @@ fn reviewed_marks_are_kept_per_repo() {
 #[test]
 fn the_ui_learns_which_modules_are_built_in() {
     let fixture = calls();
-    let server = fixture.serve(&[]);
+    // `gh` and `glab` that say no one is logged in, at once: the real
+    // ones may ask the network, and wait.
+    let bin = fixture.home.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in ["gh", "glab"] {
+        let script = bin.join(name);
+        std::fs::write(&script, "#!/bin/sh\necho 'not logged in' >&2\nexit 1\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut path = std::ffi::OsString::from(&bin);
+    path.push(":/usr/bin:/bin");
+    let server = fixture.serve_with_env(&[], &[("PATH", &path)]);
     let features = server.get("/api/features").json();
     let github = server.get("/api/github").status;
     let gitlab = server.get("/api/gitlab").status;

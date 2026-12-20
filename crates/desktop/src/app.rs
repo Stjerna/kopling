@@ -234,6 +234,19 @@ impl Kopling {
                                 });
                             });
                         });
+                    // New users start in the Standard view: the tabs
+                    // open now, and the ones after.
+                    for tab in &this.tabs {
+                        if let Page::Repo(tab) = tab {
+                            let model = tab.read(cx).model.clone();
+                            model.update(cx, |m, cx| m.set_standard(true, cx));
+                        }
+                    }
+                    let change = crate::api::view::SavedView {
+                        standard: Some(true),
+                        ..Default::default()
+                    };
+                    crate::saved_view::save_flag(&server, change, cx);
                     let o = crate::onboarding::Onboarding::new(server.clone(), github, on_end, cx);
                     let focus = o.read(cx).focus.clone();
                     window.focus(&focus, cx);

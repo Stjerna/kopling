@@ -160,7 +160,7 @@ pub(super) struct FindBar {
 impl DiffPanel {
     /// Opens the bar with the cursor in its field, or puts the cursor
     /// back there with its text selected, to type anew.
-    pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_open() {
             return;
         }
@@ -270,7 +270,7 @@ impl DiffPanel {
     }
 
     /// The bar, over the code, while it shows.
-    pub(super) fn find_bar(&self, pal: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn find_bar(&self, pal: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let bar = self.find.as_ref()?;
         let label = count(bar.at, bar.hits.len(), &bar.text);
         let none = !bar.text.is_empty() && bar.hits.is_empty();

@@ -52,6 +52,7 @@ pub enum Section {
     Prompts,
     Theme,
     Canvas,
+    Standard,
     /// Accounts: GitHub and GitLab logins, worktrees, the clone folder.
     Accounts,
     Shortcuts,
@@ -99,6 +100,12 @@ pub const SECTIONS: &[(Section, &str, &str, &[&str])] = &[
         Section::Canvas,
         "Canvas",
         "How the canvas draws dependencies",
+        &[],
+    ),
+    (
+        Section::Standard,
+        "Standard view",
+        "The order of the files on the page",
         &[],
     ),
     (
@@ -158,6 +165,7 @@ impl Section {
             Section::Prompts => "prompts",
             Section::Theme => "theme",
             Section::Canvas => "canvas",
+            Section::Standard => "standard",
             Section::Accounts => "accounts",
             Section::Shortcuts => "shortcuts",
             Section::WhatsNew => "whats_new",
@@ -226,6 +234,7 @@ pub fn slot(section: Section) -> Option<MakeView> {
         Section::Theme => Some(crate::themes::panel::view),
         // Dependency flow: when the canvas draws moving dots.
         Section::Canvas => None,
+        Section::Standard => Some(crate::standard::settings::view),
         Section::Accounts => Some(github::view),
         Section::Shortcuts => Some(crate::shortcuts::panel::view),
         Section::WhatsNew => Some(whats_new::view),

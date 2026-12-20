@@ -4,6 +4,34 @@ Each release lists what was added, changed or removed. The release
 script copies the section for the tag into the release notes, and
 stops if there is none.
 
+## v0.54.0
+
+### Added
+
+- The **Standard** view: every changed file on one long page, like a
+  pull request on GitHub, with no canvas. Switch with **Standard |
+  Canvas** in the top bar, or press V.
+  - On the left, the files in a tree by folder. Click a file to go to
+    it. Drag the tree's edge to make it wider, and double-click the
+    edge to reset it.
+  - Each file has a header that stays at the top while you read it,
+    with **Blame**, **Whole file**, open in editor and **Reviewed**.
+    Click the name to fold the file.
+  - Reviewed files and files with more than 400 changed lines start
+    folded.
+  - ⌘+click (Ctrl+click on Linux) a name to go to where it is defined.
+    A file outside the change opens on the page, with ✕ to close it.
+    **← Back**, or the mouse's back button, goes back.
+  - Comments, notes, find in file (⌘F), N, P and R work as in the file
+    panel.
+- **Settings › Standard view › File order**: list the files folder by
+  folder, or in reading order, where the change starts first.
+
+### Changed
+
+- New users start in the Standard view. If you used kopling before,
+  you keep the canvas until you switch.
+
 ## v0.53.0
 
 ### Added

@@ -39,6 +39,7 @@ pub const SPOTS: &[&str] = &[
     "side:summary",
     "summary-steps",
     "side:filters",
+    "standard",
     "grouping",
     "menu",
     "range",
@@ -213,6 +214,12 @@ pub fn part1() -> Vec<Step> {
             "Filters",
             "F opens the filters. Fade or hide files by status, language, folder and more. Reset clears them.",
             S::Filters,
+        ),
+        step(
+            T::Spot("standard"),
+            "Standard or Canvas",
+            "Standard shows every file's changes on one long page, with the files in a tree. Canvas shows them as cards with their links. V switches.",
+            S::Canvas,
         ),
         step(
             T::Spot("grouping"),
@@ -482,7 +489,7 @@ mod tests {
     #[test]
     fn parts_end_as_the_web_ui() {
         let one = part1();
-        assert_eq!(one.len(), 28);
+        assert_eq!(one.len(), 29);
         assert_eq!(one[0].title, "The tour");
         assert!(one[one.len() - 2].offers_part2);
         assert_eq!(one.last().unwrap().title, DONE_TITLE);
@@ -494,9 +501,9 @@ mod tests {
 
     #[test]
     fn github_steps_only_with_github() {
-        assert_eq!(steps(1, true).len(), 28);
+        assert_eq!(steps(1, true).len(), 29);
         let without = steps(1, false);
-        assert_eq!(without.len(), 27);
+        assert_eq!(without.len(), 28);
         assert!(without.iter().all(|s| s.title != "GitHub"));
         assert_eq!(steps(2, false).len(), 8);
     }

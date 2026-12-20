@@ -30,6 +30,11 @@ impl DiffPanel {
 
     /// Works out the rows above the diff again.
     pub(super) fn lay_out_sections(&mut self) {
+        // The page has its own header for each file, and no sections.
+        if self.embed.is_some() {
+            self.sections = Rc::default();
+            return;
+        }
         if let Some(o) = &self.outside {
             self.sections = Rc::new(o.sections(self.columns));
             return;
@@ -51,12 +56,12 @@ impl DiffPanel {
 
     /// Whether the file can show whole: a changed text file that still
     /// exists. A file outside the diff shows its excerpts only.
-    pub(super) fn has_whole(&self) -> bool {
+    pub(crate) fn has_whole(&self) -> bool {
         self.outside.is_none() && self.file.as_ref().is_some_and(|f| f.has_whole())
     }
 
     /// Whether the whole file shows, or will once it has loaded.
-    pub(super) fn shows_whole(&self) -> bool {
+    pub(crate) fn shows_whole(&self) -> bool {
         (self.whole || self.peek) && self.has_whole()
     }
 

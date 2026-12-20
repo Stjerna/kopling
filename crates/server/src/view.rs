@@ -52,6 +52,15 @@ pub struct View {
     /// focus by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_names: Option<String>,
+    /// The Standard view: the change as one long page, no canvas. Off
+    /// when unset, so users from before it keep the canvas; the first-run
+    /// setup turns it on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standard: Option<bool>,
+    /// The Standard view's file order: `folders` or `reading`. Folders
+    /// by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_order: Option<String>,
     /// Panel widths in pixels, by panel: `files`, `drawer`, `filters`,
     /// `history`, `comments`, `summary`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -90,6 +99,8 @@ impl View {
         pick(&mut self.unchanged_links, set.unchanged_links);
         pick(&mut self.line_names, set.line_names);
         pick(&mut self.group_by, set.group_by);
+        pick(&mut self.standard, set.standard);
+        pick(&mut self.file_order, set.file_order);
         self.widths.extend(set.widths);
         for key in reset_widths {
             self.widths.remove(&key);
@@ -133,6 +144,40 @@ mod tests {
             view.widths,
             BTreeMap::from([("files".into(), 700), ("history".into(), 400)])
         );
+    }
+
+    #[test]
+    fn the_standard_view_and_its_order_are_kept() {
+        let mut view = View::default();
+        view.apply(Change {
+            set: View {
+                standard: Some(true),
+                file_order: Some("reading".into()),
+                ..View::default()
+            },
+            reset_widths: vec![],
+        });
+        assert_eq!(view.standard, Some(true));
+        assert_eq!(view.file_order.as_deref(), Some("reading"));
+        // A change that doesn't name them leaves them.
+        view.apply(Change {
+            set: View {
+                live: Some(true),
+                ..View::default()
+            },
+            reset_widths: vec![],
+        });
+        assert_eq!(view.standard, Some(true));
+        assert_eq!(view.file_order.as_deref(), Some("reading"));
+        // Turned off, it stays off: not the same as never set.
+        view.apply(Change {
+            set: View {
+                standard: Some(false),
+                ..View::default()
+            },
+            reset_widths: vec![],
+        });
+        assert_eq!(view.standard, Some(false));
     }
 
     #[test]

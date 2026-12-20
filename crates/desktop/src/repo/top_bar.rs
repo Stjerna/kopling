@@ -90,6 +90,7 @@ pub fn top_bar(model: &Entity<Model>, width: f32, pal: Palette, cx: &App) -> Div
         .gap_y_2()
         .min_w_0()
         .children(totals)
+        .children(crate::standard::button(model, pal, cx).map(|b| spot(b, "standard")))
         .children(crate::grouping::button(model, pal, cx).map(|b| spot(b, "grouping")))
         .children(crate::reading::progress(model, pal, cx))
         .children(crate::github::review::button(model, pal, cx))

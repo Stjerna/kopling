@@ -55,6 +55,9 @@ pub(super) struct Look {
     pub number: Pixels,
     pub file: Arc<FileNode>,
     pub sections: Rc<Sections>,
+    /// The items above the rows: the sections, or on the Standard view's
+    /// page, all the page's slots above this file's rows.
+    pub above: usize,
     pub defs: Rc<Definitions>,
     /// The names the file defines, by line: ⌘+click lists their uses.
     pub defined: Rc<HashMap<u32, Vec<String>>>,
@@ -121,10 +124,13 @@ pub(super) fn item(
     width: Pixels,
     first: usize,
 ) -> AnyElement {
-    let n = look.sections.items.len();
-    let el = match look.sections.items.get(ix) {
-        Some(item) => section(ix, item, look).ml(left).w(width).into_any_element(),
-        None => match &rows[ix - n] {
+    let n = look.above;
+    let el = match ix.checked_sub(n) {
+        None => match look.sections.items.get(ix) {
+            Some(item) => section(ix, item, look).ml(left).w(width).into_any_element(),
+            None => div().h(px(ROW)).into_any_element(),
+        },
+        Some(_) => match &rows[ix - n] {
             Row::Comment(i) => super::comments::row(ix, *i, first, look, left, width),
             r => {
                 let sel = look.selection.and_then(|s| s.in_row(rows, ix - n));
@@ -988,7 +994,7 @@ fn bar(left: f32, top: f32, w: f32, h: f32, pal: Palette) -> Div {
 fn pieces(ix: usize, code: &Code, sel: Selected, look: &Look) -> Vec<AnyElement> {
     let pal = look.pal;
     // The row's index in the diff's rows, under the sections.
-    let row = ix.saturating_sub(look.sections.items.len());
+    let row = ix.saturating_sub(look.above);
     let selected = HighlightStyle {
         background_color: Some(look.selection_bg),
         ..Default::default()

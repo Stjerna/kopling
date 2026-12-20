@@ -100,7 +100,8 @@ fn save(model: &Model, grouping: Grouping, cx: &mut App) {
 pub fn button(model: &Entity<Model>, pal: Palette, cx: &App) -> Option<Div> {
     let m = model.read(cx);
     let graph = m.graph.as_ref()?;
-    if graph.files.is_empty() {
+    // The Standard view has no canvas: nothing for them to do.
+    if graph.files.is_empty() || m.standard.on {
         return None;
     }
     let on = ORDER

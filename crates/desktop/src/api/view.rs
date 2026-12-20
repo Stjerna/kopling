@@ -51,6 +51,13 @@ pub struct SavedView {
     /// focus by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_names: Option<String>,
+    /// The Standard view: the change as one long page. Off when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standard: Option<bool>,
+    /// The Standard view's file order: `folders` or `reading`. Folders
+    /// by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_order: Option<String>,
     /// Panel widths in pixels, by panel: `files` (the diff), `filters`,
     /// `history`, `comments`, `summary`, `drawer`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -91,5 +98,8 @@ mod tests {
         // Roles is gone: a view saved in it opens in Flow.
         assert_eq!(saved.group_by, Some(Grouping::Flow));
         assert_eq!(saved.widths["files"], 640);
+        // Saved before the Standard view: the canvas, in folder order.
+        assert_eq!(saved.standard, None);
+        assert_eq!(saved.file_order, None);
     }
 }

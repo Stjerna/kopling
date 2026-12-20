@@ -157,7 +157,7 @@ impl DiffPanel {
 
     /// Takes part in the window's selection, and follows the mouse while
     /// it drags, wherever it goes: drawn in the panel's body.
-    pub(super) fn picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let handle = self.picked.handle.clone();
         let dragging = self.picked.dragging;
         let me = cx.entity().downgrade();

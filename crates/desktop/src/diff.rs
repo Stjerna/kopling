@@ -25,6 +25,7 @@ pub mod uses;
 mod uses_menu;
 mod visit;
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -53,7 +54,7 @@ use outside::{Excerpts, Outside};
 use sections::Sections;
 
 /// How tall each row is: 13 px code at a line height of 1.6.
-const ROW: f32 = 21.0;
+pub(crate) const ROW: f32 = 21.0;
 const CODE_SIZE: f32 = 13.0;
 /// How far J, K and the arrows scroll, in pixels.
 const STEP: f32 = 60.0;
@@ -156,8 +157,53 @@ struct Links {
     defined: Rc<HashMap<u32, Vec<String>>>,
 }
 
+/// Set when the panel is one file of the Standard view's page: it shows
+/// that file, not the selected one, and draws its rows in the page's
+/// list, from slot `start` on. It scrolls the page's list.
+pub struct Embed {
+    pub path: String,
+    /// The slot of its first row in the page's list. The page moves it
+    /// as the files above change.
+    pub start: Rc<Cell<usize>>,
+}
+
+/// One frame of the panel's rows, worked out once a frame: the page
+/// draws them in its own list.
+pub struct Frame {
+    look: draw::Look,
+    rows: Rc<Vec<Row>>,
+    note: Option<SharedString>,
+    above: usize,
+}
+
+impl Frame {
+    /// How many items it draws: its rows, or its note.
+    pub fn count(&self) -> usize {
+        self.rows.len() + usize::from(self.note.is_some())
+    }
+
+    /// The row at `ix` in the list. `left` is how far the list scrolled
+    /// sideways, `width` its width, and `first` the first item it draws.
+    pub fn item(&self, ix: usize, left: Pixels, width: Pixels, first: usize) -> AnyElement {
+        match &self.note {
+            Some(note) if ix == self.above => div()
+                .h(px(ROW))
+                .ml(left)
+                .w(width)
+                .px_4()
+                .text_size(px(13.0))
+                .text_color(self.look.pal.muted)
+                .child(note.clone())
+                .into_any_element(),
+            _ => draw::item(ix, &self.rows, &self.look, left, width, first),
+        }
+    }
+}
+
 pub struct DiffPanel {
     model: Entity<Model>,
+    /// Set on the Standard view's page.
+    embed: Option<Embed>,
     server: Server,
     /// The open file's repo, as the tab opened it.
     repo: String,
@@ -319,6 +365,7 @@ impl DiffPanel {
         );
         DiffPanel {
             model,
+            embed: None,
             server,
             repo,
             key: String::new(),
@@ -381,20 +428,93 @@ impl DiffPanel {
         }
     }
 
+    /// A panel for one file of the Standard view's page, which scrolls
+    /// the page's list, `scroll`.
+    pub fn embedded(
+        model: Entity<Model>,
+        embed: Embed,
+        scroll: UniformListScrollHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut panel = Self::new(model, cx);
+        panel.embed = Some(embed);
+        panel.scroll = scroll;
+        panel.sync(cx);
+        panel
+    }
+
+    /// Whether it is a file of the Standard view's page.
+    pub fn is_embedded(&self) -> bool {
+        self.embed.is_some()
+    }
+
+    /// Whether the list of a name's uses is open.
+    pub fn uses_open(&self) -> bool {
+        self.uses.is_some()
+    }
+
+    /// Whether the Blame button is on.
+    pub fn blame_on(&self) -> bool {
+        self.blame_on
+    }
+
+    /// Whether the steps' notes show, for the Notes button.
+    pub fn notes_on(&self) -> bool {
+        self.notes_on
+    }
+
+    /// The code is selected: it goes when you click elsewhere.
+    pub fn has_selection(&self) -> bool {
+        self.picked.selection.is_some() || self.picked.dragging
+    }
+
+    /// How many rows it shows in the page's list.
+    pub fn count(&self) -> usize {
+        self.body.rows.len() + usize::from(self.body.note.is_some())
+    }
+
+    /// Its widest row, by its index in the page's list, and how many
+    /// columns it takes.
+    pub fn widest(&self) -> Option<(usize, usize)> {
+        let w = self.body.widest?;
+        Some((self.above() + w, self.body.rows.get(w)?.columns()))
+    }
+
+    /// A new list for a new file. On the page the list is the page's.
+    fn fresh_scroll(&mut self) {
+        if self.embed.is_none() {
+            self.scroll = UniformListScrollHandle::new();
+        }
+    }
+
     /// Shows the model's selected file as it is now. It closes when no
     /// changed file is selected, or when the file has left the diff.
     fn sync(&mut self, cx: &mut Context<Self>) {
         let model = self.model.read(cx);
         // A file ⌘+click opened stays until Back, or another file is
-        // picked: the card it came from stays picked.
+        // picked: the card it came from stays picked. On the page, until
+        // its ✕.
         if self.visiting()
-            && self.back.as_ref().map(|b| b.path.as_str()) == model.selected.as_deref()
+            && (self.embed.is_some()
+                || self.back.as_ref().map(|b| b.path.as_str()) == model.selected.as_deref())
         {
             return;
         }
-        let file = model.selected_file().cloned();
+        // The Standard view shows the files on its page: this panel,
+        // the canvas's, stays closed.
+        if self.embed.is_none() && model.standard.on {
+            if self.is_open() {
+                self.close(cx);
+            }
+            return;
+        }
+        let selected = match &self.embed {
+            Some(e) => Some(e.path.clone()),
+            None => model.selected.clone(),
+        };
+        let file = selected.as_deref().and_then(|p| model.file(p)).cloned();
         // The selected file's repo, its key and its range.
-        let at = model.selected.as_deref().and_then(|p| model.at(p));
+        let at = selected.as_deref().and_then(|p| model.at(p));
         let range = at.as_ref().map(|a| a.range.clone()).unwrap_or_default();
         if let Some(at) = &at {
             self.repo = at.repo.clone();
@@ -406,7 +526,7 @@ impl DiffPanel {
             .map(|f| model.summary_flags(f.path()).to_vec())
             .unwrap_or_default();
         // A file outside the diff, from the canvas's view.
-        let outside = match (&file, &model.selected, &model.view, &graph) {
+        let outside = match (&file, &selected, &model.view, &graph) {
             (None, Some(path), Some(view), Some(g)) => Outside::find(view, g, path),
             _ => None,
         };
@@ -552,7 +672,7 @@ impl DiffPanel {
             self.ahead = None;
             self.open = Rc::default();
             self.flash = None;
-            self.scroll = UniformListScrollHandle::new();
+            self.fresh_scroll();
             self.reset_comments();
             self.return_to.take()
         };
@@ -568,7 +688,7 @@ impl DiffPanel {
     /// The line the editor opens the file at: the first changed line,
     /// or an outside file's first use. `None` for a file that isn't on
     /// disk, like a deleted one.
-    fn editor_line(&self) -> Option<u32> {
+    pub(crate) fn editor_line(&self) -> Option<u32> {
         if let Some(o) = &self.outside {
             return Some(o.first_line());
         }
@@ -581,7 +701,7 @@ impl DiffPanel {
     }
 
     /// Opens the file in the user's editor at `line`, as on **E**.
-    fn open_in_editor(&mut self, line: Option<u32>, cx: &mut Context<Self>) {
+    pub(crate) fn open_in_editor(&mut self, line: Option<u32>, cx: &mut Context<Self>) {
         let (Some(path), Some(line)) = (self.path(), line.or(self.editor_line())) else {
             return;
         };
@@ -627,31 +747,14 @@ fn digits(rows: &[Row]) -> usize {
     biggest.to_string().len()
 }
 
-impl Render for DiffPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl DiffPanel {
+    /// Works out this frame's rows and how they look. `None` while it
+    /// shows no file.
+    pub fn prepare(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Frame> {
+        let file = self.file.clone()?;
         let pal = Palette::of(window);
-        let root = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(pal.surface)
-            .text_color(pal.text);
-        let Some(file) = self.file.clone() else {
-            self.glide = None;
-            return root;
-        };
-        self.glide_frame(window);
         let mono = cx.theme().mono_font_family.clone();
-        // A digit's width in the code font: for the number columns, and
-        // to know how many names fit on a section's row.
-        let font = Font {
-            family: mono.clone(),
-            ..window.text_style().font()
-        };
-        let text = window.text_system();
-        let digit = text
-            .ch_advance(text.resolve_font(&font), px(CODE_SIZE))
-            .unwrap_or(px(CODE_SIZE * 0.6));
+        let digit = self.digit(window, cx);
         let width = self.scroll.0.borrow().base_handle.bounds().size.width;
         if width > px(0.0) {
             let columns = ((width.as_f32() - SIDE_ROOM) / digit.as_f32()).max(10.0) as usize;
@@ -681,13 +784,15 @@ impl Render for DiffPanel {
         };
         self.picked.code_left = blame_w + number * numbers + px(SIGN_WIDTH);
         self.picked.mono = mono.clone();
+        let above = self.above();
         let look = draw::Look {
             pal,
-            mono: mono.clone(),
+            mono,
             font: cx.theme().font_family.clone(),
             number,
             file: file.clone(),
             sections: self.sections.clone(),
+            above,
             defs: self.links.defs.clone(),
             defined: self.links.defined.clone(),
             side: Side::of(&file),
@@ -713,10 +818,48 @@ impl Render for DiffPanel {
             selection_bg: cx.theme().selection,
             found: self.find.as_ref().map(|f| f.lit.clone()),
         };
-        let rows = self.body.rows.clone();
-        let above = self.above();
-        let note = self.body.note.clone();
-        let count = above + rows.len() + usize::from(note.is_some());
+        Some(Frame {
+            look,
+            rows: self.body.rows.clone(),
+            note: self.body.note.clone(),
+            above,
+        })
+    }
+
+    /// A digit's width in the code font: for the number columns, and to
+    /// know how many names fit on a section's row.
+    fn digit(&self, window: &mut Window, cx: &App) -> Pixels {
+        let font = Font {
+            family: cx.theme().mono_font_family.clone(),
+            ..window.text_style().font()
+        };
+        let text = window.text_system();
+        text.ch_advance(text.resolve_font(&font), px(CODE_SIZE))
+            .unwrap_or(px(CODE_SIZE * 0.6))
+    }
+}
+
+impl Render for DiffPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pal = Palette::of(window);
+        let root = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(pal.surface)
+            .text_color(pal.text);
+        let Some(file) = self.file.clone() else {
+            self.glide = None;
+            return root;
+        };
+        self.glide_frame(window);
+        let mono = cx.theme().mono_font_family.clone();
+        let digit = self.digit(window, cx);
+        let Some(frame) = self.prepare(window, cx) else {
+            return root;
+        };
+        let above = frame.above;
+        let count = above + frame.count();
         let handle = self.scroll.clone();
         // The panel's width changed since the sections were laid out:
         // once more, after this frame, with the new one.
@@ -734,18 +877,7 @@ impl Render for DiffPanel {
                 });
             }
             range
-                .map(|i| match &note {
-                    Some(note) if i == above => div()
-                        .h(px(ROW))
-                        .ml(left)
-                        .w(width)
-                        .px_4()
-                        .text_size(px(13.0))
-                        .text_color(pal.muted)
-                        .child(note.clone())
-                        .into_any_element(),
-                    _ => draw::item(i, &rows, &look, left, width, first),
-                })
+                .map(|i| frame.item(i, left, width, first))
                 .collect::<Vec<_>>()
         })
         .track_scroll(&self.scroll)

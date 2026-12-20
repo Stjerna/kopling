@@ -364,6 +364,13 @@ impl Kopling {
         let Some(tab) = self.active() else {
             return;
         };
+        // On the Standard view's page, Back goes where the last jump left.
+        if back && tab.read(cx).model.read(cx).standard.on {
+            let page = tab.read(cx).page();
+            if page.update(cx, |p, cx| p.back(cx)) {
+                return;
+            }
+        }
         // A file ⌘+click opened isn't in the files you viewed: Back
         // leaves it first, and Forward opens it again.
         let files = tab.read(cx).files();

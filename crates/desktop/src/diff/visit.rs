@@ -2,6 +2,7 @@
 //! types it uses, code outside the diff, and back again.
 
 use super::*;
+use crate::standard::Go;
 
 impl DiffPanel {
     /// Whether the file shows because ⌘+click opened it.
@@ -68,6 +69,19 @@ impl DiffPanel {
     /// defined: the whole of it, at that line, with a way back. The
     /// canvas stays as it is.
     pub(super) fn visit(&mut self, def: Definition, cx: &mut Context<Self>) {
+        // On the Standard view's page it opens as a file of its own.
+        if let Some(go) = self.route(cx) {
+            go(
+                Go::Visit {
+                    def,
+                    repo: self.repo.clone(),
+                    key: self.key.clone(),
+                    range: self.range.clone(),
+                },
+                cx,
+            );
+            return;
+        }
         let anchor = self.anchor();
         self.back = self.path().map(|path| Back {
             path: path.to_string(),
@@ -89,6 +103,48 @@ impl DiffPanel {
             self.repo = at.repo;
             range = at.range;
         }
+        self.show_outside(Outside::visit(&def.path, def.line), range, step, cx);
+        cx.notify();
+    }
+
+    /// Where a jump to another file goes while the Standard view shows:
+    /// to its page. `None` on the canvas.
+    fn route(&self, cx: &App) -> Option<crate::standard::Router> {
+        let m = self.model.read(cx);
+        if self.embed.is_some() || m.standard.on {
+            m.standard.router.clone()
+        } else {
+            None
+        }
+    }
+
+    /// Shows the file outside the diff that ⌘+click found `def` in, as
+    /// a file of the Standard view's page: whole, at that line. `repo`,
+    /// `key` and `range` are those of the file it came from.
+    pub fn show_visit(
+        &mut self,
+        def: Definition,
+        repo: String,
+        key: String,
+        range: DiffRange,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending = Some(Jump {
+            path: def.path.clone(),
+            lines: def.line.into_iter().collect(),
+            side: Some(Side::New),
+        });
+        self.arriving = Some(def.path.clone());
+        let model = self.model.read(cx);
+        let step = model.step_id();
+        let (mut repo, mut key, mut range) = (repo, key, range);
+        if let Some(at) = model.at(&def.path) {
+            key = model.repo_at(at.index).key.clone();
+            repo = at.repo;
+            range = at.range;
+        }
+        self.repo = repo;
+        self.key = key;
         self.show_outside(Outside::visit(&def.path, def.line), range, step, cx);
         cx.notify();
     }
@@ -151,7 +207,7 @@ impl DiffPanel {
             self.ahead = None;
             self.open = Rc::default();
             self.flash = None;
-            self.scroll = UniformListScrollHandle::new();
+            self.fresh_scroll();
             self.reset_comments();
             self.excerpts = None;
         }
@@ -251,6 +307,15 @@ impl DiffPanel {
 
     /// Opens a file in the diff, or outside it on the canvas.
     pub(super) fn open_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        if let Some(go) = self.route(cx) {
+            let jump = Jump {
+                path: path.to_string(),
+                lines: Vec::new(),
+                side: None,
+            };
+            go(Go::Jump(jump), cx);
+            return;
+        }
         if self.can_show(path, cx) {
             let path = path.to_string();
             self.model.update(cx, |m, cx| m.select(Some(path), cx));
@@ -266,6 +331,10 @@ impl DiffPanel {
             self.show_pending(cx);
             return;
         }
+        if let Some(go) = self.route(cx) {
+            go(Go::Jump(jump), cx);
+            return;
+        }
         if !self.can_show(&jump.path, cx) {
             return;
         }
@@ -279,7 +348,11 @@ impl DiffPanel {
 
     /// Opens `jump` once its file shows, with no way back: for a list
     /// clicked while stepping, which first goes back to the whole range.
-    pub fn open_when_shown(&mut self, jump: Jump) {
+    pub fn open_when_shown(&mut self, jump: Jump, cx: &mut Context<Self>) {
+        if let Some(go) = self.route(cx) {
+            go(Go::Jump(jump), cx);
+            return;
+        }
         self.back = None;
         self.arriving = Some(jump.path.clone());
         self.pending = Some(jump);
@@ -296,6 +369,10 @@ impl DiffPanel {
         if self.path() == Some(path.as_str()) {
             self.pending = Some(jump);
             self.show_pending(cx);
+            return;
+        }
+        if let Some(go) = self.route(cx) {
+            go(Go::Jump(jump), cx);
             return;
         }
         if !self.can_show(&path, cx) {
@@ -412,8 +489,14 @@ impl DiffPanel {
         }
         if jump.lines.is_empty() {
             self.pending = None;
-            let top = self.scroll.0.borrow().base_handle.clone();
-            top.set_offset(point(top.offset().x, px(0.0)));
+            if self.embed.is_some() {
+                // Its header in view: the slots above its rows.
+                let at = self.above().saturating_sub(crate::standard::logic::HEAD);
+                self.scroll.scroll_to_item_strict(at, ScrollStrategy::Top);
+            } else {
+                let top = self.scroll.0.borrow().base_handle.clone();
+                top.set_offset(point(top.offset().x, px(0.0)));
+            }
             cx.notify();
             return;
         }
