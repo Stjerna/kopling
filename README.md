@@ -42,6 +42,8 @@ Optional, each adds a feature:
 
 - **GitHub CLI (`gh`)**, logged in: your pull requests, review
   comments and approvals.
+- **GitLab CLI (`glab`)**, logged in: the same for your merge requests,
+  on GitLab.com or your own server.
 - **A coding agent**: Claude Code, Codex, opencode or pi. It writes
   the summary and tells kopling when work is ready.
 - **A terminal kopling can type into**: Rex, Herdr, tmux, WezTerm or
@@ -62,43 +64,57 @@ Run it inside a git repo:
 kopling
 ```
 
-It opens the canvas in your browser on your uncommitted changes, so an
+It opens the repo in the desktop app, on your uncommitted changes, so an
 agent's edits show up as it works. Use `-b main` for your branch's work,
 or `-l 1` for the last commit. Run `kopling --help` for more.
 
-To use the desktop app instead of the browser, start it first:
+You can also start the app on its own, and pick a repo there:
 
 ```sh
 kopling app
 ```
 
-While it runs, `kopling` opens repos in the app, each in a tab of its
-own. `kopling app ~/code/web` starts it on a repo.
+Each repo opens in a tab of its own. `kopling app ~/code/web` starts it
+on a repo.
 
 ## What it does
 
-- Each changed file is a card. Arrows join a file to the code it uses.
+Two ways to look at a change. Switch in the top bar, or press V:
+
+- **Standard**: every changed file on one long page, with a file tree.
+  New users start here.
+- **Canvas**: each changed file is a card. Arrows join a file to the
+  code it uses. Group the cards by folder, or show the diffs on them.
+
+In both:
+
+- A summary, written by your coding agent, says why the change was made.
+  It can split the change into steps, each linked to its files.
+- Follow a name to where it is defined, and see who last changed a line.
+- Live mode follows along while an agent works.
+- Open your GitHub pull requests and GitLab merge requests, comment on
+  lines, and approve, without leaving the app.
+- Open a file in your editor, and commit or discard from the app.
+
+On the canvas:
+
 - Click a file to see its diff, its changed functions, and what it uses
   and what uses it.
-- The riskiest files are marked, with what to check: callers not
-  updated, new dead code, a missing test, and more.
-- Files are numbered in reading order, so you meet the building blocks
-  first.
-- Group files by folder or by role, like test, controller or config.
-- Filters narrow the canvas by folder, language, impact and more.
-- Live mode follows along while an agent works.
-- Open your GitHub pull requests, comment on lines, and approve, without
-  leaving the page.
-- Put several repos on one canvas. An API call links to the controller
-  that serves it in another repo, through your OpenAPI files.
+- Files are numbered in reading order: where the change starts comes
+  first, then the code it uses.
+- Filters narrow the canvas by folder, language, dead code and more.
+- Put several repos on one canvas. An API call links to the code that
+  handles it in another repo, through your OpenAPI files.
 - Language servers check the links, when you have them installed.
-- Open a file in your editor, and commit or discard from the page.
 
 ## Privacy
 
-Everything runs on your machine. The canvas is a local server at
-`http://localhost:4747`. It only answers its own page, and only your user
-on the computer.
+kopling runs on your machine. The app talks to a local server, at
+`http://localhost:4747` by default. Only programs run by your user can
+use it, not websites or other users on the computer.
+
+kopling goes online to check for updates, to reach GitHub or GitLab if
+you are logged in, and to install a language server when you ask for it.
 
 ## Source
 
