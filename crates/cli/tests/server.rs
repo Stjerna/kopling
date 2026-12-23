@@ -34,19 +34,14 @@ fn the_address_holds_no_secret() {
 }
 
 #[test]
-fn a_session_comes_as_a_token_and_a_cookie() {
+fn a_session_comes_as_a_token() {
     let fixture = calls();
     let server = fixture.serve(&[]);
     let session = server.request("POST", "/api/session", &[], "");
     let token = session.json()["token"].as_str().unwrap().to_string();
     assert_eq!(token.len(), 32);
-    let cookie = session.header("set-cookie").unwrap();
-    let name = format!("canvas-session-{}={token};", server.port);
-    assert!(cookie.starts_with(&name), "{cookie}");
-    assert!(
-        cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"),
-        "{cookie}"
-    );
+    // Never as a cookie: a browser would send it along by itself.
+    assert_eq!(session.header("set-cookie"), None);
     assert_ne!(server.session(), token);
 }
 
@@ -61,16 +56,11 @@ fn requests_without_a_session_are_refused() {
     assert!(none.body.contains("/api/session"), "{}", none.body);
     let wrong = server.request("GET", &path, &["x-canvas-token: nope"], "");
     assert_eq!(wrong.status, 401);
-    // Only the cookie for this port counts.
-    let other_port = format!("cookie: canvas-session-1={}", server.token);
-    assert_eq!(server.request("GET", &path, &[&other_port], "").status, 401);
+    // A real token counts in the header only.
+    let cookie = format!("cookie: canvas-session-{}={}", server.port, server.token);
+    assert_eq!(server.request("GET", &path, &[&cookie], "").status, 401);
 
     assert_eq!(server.get(&path).status, 200);
-    let cookie = format!(
-        "cookie: a=b; canvas-session-{}={}",
-        server.port, server.token
-    );
-    assert_eq!(server.request("GET", &path, &[&cookie], "").status, 200);
 }
 
 #[test]
@@ -106,14 +96,14 @@ fn other_websites_cant_start_a_session() {
 
 #[test]
 fn other_websites_cant_use_a_session() {
-    // The tab's cookie goes along with requests from other localhost ports.
+    // Not even one that got hold of a token.
     let fixture = calls();
     let server = fixture.serve(&[]);
-    let cookie = format!("cookie: canvas-session-{}={}", server.port, server.token);
+    let token = format!("x-canvas-token: {}", server.token);
     let path = at(&fixture, "repo", "");
-    let other = server.request("GET", &path, &[&cookie, "sec-fetch-site: same-site"], "");
+    let other = server.request("GET", &path, &[&token, "sec-fetch-site: same-site"], "");
     assert_eq!(other.status, 403);
-    let ours = server.request("GET", &path, &[&cookie, "sec-fetch-site: same-origin"], "");
+    let ours = server.request("GET", &path, &[&token, "sec-fetch-site: same-origin"], "");
     assert_eq!(ours.status, 200);
 }
 
@@ -206,7 +196,7 @@ fn the_graph_links_a_caller_to_the_changed_definition() {
 #[test]
 fn the_graph_reads_into_the_canvas_and_lays_out() {
     // The desktop app reads `/api/graph` into the canvas crate's types,
-    // and the page sends them back to `/api/canvas`.
+    // and lays them out itself.
     let fixture = calls();
     fixture.write("lib.rs", "pub fn helper() -> u32 {\n    2\n}\n");
     fixture.write("main.rs", "fn main() {\n    helper();\n    helper();\n}\n");
@@ -224,10 +214,7 @@ fn the_graph_reads_into_the_canvas_and_lays_out() {
     assert!(!graph.files[0].symbols.is_empty());
 
     let view = kopling_canvas::build_view(&graph, kopling_canvas::Options::default());
-    let input = serde_json::to_string(&view.input(vec!["lib.rs".into()], Vec::new())).unwrap();
-    let laid = server.post("/api/canvas", &input);
-    assert_eq!(laid.status, 200, "{}", laid.body);
-    let canvas: kopling_canvas::Canvas = serde_json::from_str(&laid.body).unwrap();
+    let canvas = kopling_canvas::lay_out(&view.input(vec!["lib.rs".into()], Vec::new()));
     let ids: Vec<_> = canvas.nodes.iter().map(|n| n.id.as_str()).collect();
     assert_eq!(ids, ["file:lib.rs", "sym:lib.rs#0", "file:main.rs"]);
     assert_eq!(canvas.links[0].source, "file:main.rs");

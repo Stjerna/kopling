@@ -4,10 +4,73 @@
 use super::*;
 use crate::standard::Go;
 
+/// The way back from a jump: the file it left, and where.
+#[derive(Clone, Debug)]
+pub(super) struct Back {
+    pub(super) path: String,
+    pub(super) anchor: Option<Anchor>,
+}
+
+/// Jumps from file to file, and Back and Forward.
+#[derive(Default)]
+pub(super) struct Jumps {
+    /// Lines to show once the rows are there.
+    pub(super) pending: Option<Jump>,
+    /// The file a jump or Back is on its way to.
+    pub(super) arriving: Option<String>,
+    /// Where to go once Back has arrived.
+    pub(super) return_to: Option<Anchor>,
+    /// Shows as "← Back to…" while the file a jump opened shows.
+    pub(super) back: Option<Back>,
+    /// The file ⌘+click opened that Back left, for Forward: until another
+    /// file shows.
+    pub(super) ahead: Option<Definition>,
+}
+
+impl Jumps {
+    /// On the way to `jump`'s file, with `back` as the way back.
+    fn go(&mut self, jump: Jump, back: Option<Back>) {
+        self.back = back;
+        self.arriving = Some(jump.path.clone());
+        self.pending = Some(jump);
+    }
+
+    /// Another file shows now, the one at `path`. A jump or Back that was
+    /// on its way there keeps its way back and its lines; for any other
+    /// they go. Gives the line to bring to the top, after Back.
+    pub(super) fn arrive(&mut self, path: &str) -> Option<Anchor> {
+        if self.arriving.take().as_deref() != Some(path) {
+            self.forget();
+            self.return_to = None;
+        }
+        self.ahead = None;
+        self.return_to.take()
+    }
+
+    /// Drops the way back and the lines to show.
+    pub(super) fn forget(&mut self) {
+        self.back = None;
+        self.pending = None;
+    }
+}
+
+/// A file outside the diff, while one shows.
+#[derive(Default)]
+pub(super) struct OutsideFile {
+    /// Set when the file is outside the diff: then `DiffPanel::file` is a
+    /// stand-in with its path, and the rows are excerpts of it.
+    pub(super) file: Option<Rc<Outside>>,
+    /// The excerpts' headers and marked lines, once they loaded.
+    pub(super) excerpts: Option<Rc<Excerpts>>,
+    /// The commit stepped to, when the excerpts were read.
+    pub(super) step: Option<String>,
+}
+
 impl DiffPanel {
     /// Whether the file shows because ⌘+click opened it.
     pub(super) fn visiting(&self) -> bool {
         self.outside
+            .file
             .as_ref()
             .is_some_and(|o| o.kind == outside::Kind::Visit)
     }
@@ -17,7 +80,7 @@ impl DiffPanel {
     /// didn't touch. ⌘+click follows them once it answers.
     pub(super) fn ask_types(&mut self, cx: &mut Context<Self>) {
         self.asking = None;
-        let Some(file) = self.file.clone().filter(|_| self.outside.is_none()) else {
+        let Some(file) = self.file.clone().filter(|_| self.outside.file.is_none()) else {
             return;
         };
         let names = links::unlinked_types(&file, &self.links.defs);
@@ -42,7 +105,7 @@ impl DiffPanel {
                     }
                 };
                 // Another file shows by now.
-                if this.outside.is_some() || this.path() != Some(file.path()) {
+                if this.outside.file.is_some() || this.path() != Some(file.path()) {
                     return;
                 }
                 let found: Vec<(String, String, u32)> = answer
@@ -83,16 +146,16 @@ impl DiffPanel {
             return;
         }
         let anchor = self.anchor();
-        self.back = self.path().map(|path| Back {
+        let back = self.path().map(|path| Back {
             path: path.to_string(),
             anchor,
         });
-        self.arriving = Some(def.path.clone());
-        self.pending = Some(Jump {
+        let jump = Jump {
             path: def.path.clone(),
             lines: def.line.into_iter().collect(),
             side: Some(Side::New),
-        });
+        };
+        self.jumps.go(jump, back);
         let model = self.model.read(cx);
         let step = model.step_id();
         let mut range = self.range.clone();
@@ -129,12 +192,12 @@ impl DiffPanel {
         range: DiffRange,
         cx: &mut Context<Self>,
     ) {
-        self.pending = Some(Jump {
+        self.jumps.pending = Some(Jump {
             path: def.path.clone(),
             lines: def.line.into_iter().collect(),
             side: Some(Side::New),
         });
-        self.arriving = Some(def.path.clone());
+        self.jumps.arriving = Some(def.path.clone());
         let model = self.model.read(cx);
         let step = model.step_id();
         let (mut repo, mut key, mut range) = (repo, key, range);
@@ -156,7 +219,7 @@ impl DiffPanel {
             self.body = Body::note("Loading…");
         }
         let (server, repo, range) = (self.server.clone(), self.repo.clone(), self.range.clone());
-        let step = self.step.clone();
+        let step = self.outside.step.clone();
         let own = self.own(&o.path).to_string();
         let file = self.file.clone().unwrap_or_default();
         let work = cx.background_spawn(async move {
@@ -167,7 +230,7 @@ impl DiffPanel {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 this.loading = None;
-                this.excerpts = Some(Rc::new(Excerpts {
+                this.outside.excerpts = Some(Rc::new(Excerpts {
                     hits: o.lines.keys().copied().collect(),
                     ..Excerpts::default()
                 }));
@@ -192,24 +255,23 @@ impl DiffPanel {
         step: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.outside.as_deref() == Some(&o) && self.range == range && self.step == step {
+        if self.outside.file.as_deref() == Some(&o)
+            && self.range == range
+            && self.outside.step == step
+        {
             return;
         }
         self.uses = None;
         let same = self.path() == Some(o.path.as_str());
         if !same {
-            if self.arriving.take().as_deref() != Some(o.path.as_str()) {
-                self.back = None;
-                self.pending = None;
-            }
-            self.return_to = None;
+            // Its own lines show, not where Back was.
+            let _ = self.jumps.arrive(&o.path);
             self.peek = false;
-            self.ahead = None;
             self.open = Rc::default();
-            self.flash = None;
+            self.flash.rows = None;
             self.fresh_scroll();
             self.reset_comments();
-            self.excerpts = None;
+            self.outside.excerpts = None;
         }
         self.file = Some(Arc::new(FileNode {
             status: "outside".into(),
@@ -217,10 +279,10 @@ impl DiffPanel {
             ..Default::default()
         }));
         self.range = range;
-        self.step = step;
+        self.outside.step = step;
         self.links = Links::default();
         self.flags = Vec::new();
-        self.outside = Some(Rc::new(o));
+        self.outside.file = Some(Rc::new(o));
         self.lay_out_sections();
         self.refresh(same, None, cx);
     }
@@ -229,7 +291,7 @@ impl DiffPanel {
     /// a controller as it is at the end of the range, like the diff; a
     /// file that uses changed code from disk, as language servers read it.
     pub(super) fn load_excerpts(&mut self, keep: bool, cx: &mut Context<Self>) {
-        let Some(o) = self.outside.clone() else {
+        let Some(o) = self.outside.file.clone() else {
             return;
         };
         if o.kind == outside::Kind::Visit {
@@ -238,7 +300,7 @@ impl DiffPanel {
         }
         let wanted = o.wanted();
         if wanted.is_empty() {
-            self.excerpts = Some(Rc::default());
+            self.outside.excerpts = Some(Rc::default());
             self.body = Body::note("");
             return;
         }
@@ -247,8 +309,8 @@ impl DiffPanel {
         }
         let (server, repo) = (self.server.clone(), self.repo.clone());
         let path = self.own(&o.path).to_string();
-        let at =
-            (o.kind == outside::Kind::Provides).then(|| (self.range.clone(), self.step.clone()));
+        let at = (o.kind == outside::Kind::Provides)
+            .then(|| (self.range.clone(), self.outside.step.clone()));
         let work = cx.background_spawn(async move {
             let at = at.as_ref().map(|(range, step)| (range, step.as_deref()));
             api::graph::snippets(&server, &repo, at, &path, &wanted)
@@ -259,7 +321,7 @@ impl DiffPanel {
                 this.loading = None;
                 match result {
                     Ok(snippets) => {
-                        this.excerpts = Some(Rc::new(o.excerpts(&snippets.blocks)));
+                        this.outside.excerpts = Some(Rc::new(o.excerpts(&snippets.blocks)));
                         let rows = data::snippet_rows(&snippets.blocks);
                         this.body = if rows.is_empty() {
                             Body::note("The lines are gone from the file.")
@@ -327,7 +389,7 @@ impl DiffPanel {
     pub fn jump_to(&mut self, jump: Jump, cx: &mut Context<Self>) {
         let here = self.path().map(str::to_string);
         if here.as_deref() == Some(jump.path.as_str()) {
-            self.pending = Some(jump);
+            self.jumps.pending = Some(jump);
             self.show_pending(cx);
             return;
         }
@@ -339,10 +401,8 @@ impl DiffPanel {
             return;
         }
         let anchor = self.anchor();
-        self.back = here.map(|path| Back { path, anchor });
-        self.arriving = Some(jump.path.clone());
         let path = jump.path.clone();
-        self.pending = Some(jump);
+        self.jumps.go(jump, here.map(|path| Back { path, anchor }));
         self.model.update(cx, |m, cx| m.select(Some(path), cx));
     }
 
@@ -353,9 +413,7 @@ impl DiffPanel {
             go(Go::Jump(jump), cx);
             return;
         }
-        self.back = None;
-        self.arriving = Some(jump.path.clone());
-        self.pending = Some(jump);
+        self.jumps.go(jump, None);
     }
 
     /// Opens `path` at `line`, flashed, with no way back: from a list,
@@ -367,7 +425,7 @@ impl DiffPanel {
             side: Some(side),
         };
         if self.path() == Some(path.as_str()) {
-            self.pending = Some(jump);
+            self.jumps.pending = Some(jump);
             self.show_pending(cx);
             return;
         }
@@ -378,16 +436,14 @@ impl DiffPanel {
         if !self.can_show(&path, cx) {
             return;
         }
-        self.back = None;
-        self.arriving = Some(path.clone());
-        self.pending = Some(jump);
+        self.jumps.go(jump, None);
         self.model.update(cx, |m, cx| m.select(Some(path), cx));
     }
 
     /// Back from a file ⌘+click opened outside the diff, as the mouse's
     /// Back button does. False when none shows.
     pub fn leave_visit(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.visiting() || self.back.is_none() {
+        if !self.visiting() || self.jumps.back.is_none() {
             return false;
         }
         self.go_back(cx);
@@ -397,7 +453,7 @@ impl DiffPanel {
     /// Opens again the file ⌘+click opened that Back left, as the
     /// mouse's Forward button does. False when there is none.
     pub fn revisit(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(def) = self.ahead.take() else {
+        let Some(def) = self.jumps.ahead.take() else {
             return false;
         };
         self.visit(def, cx);
@@ -406,20 +462,20 @@ impl DiffPanel {
 
     /// Back to the file a jump came from, where it was.
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
-        let Some(back) = self.back.take() else {
+        let Some(back) = self.jumps.back.take() else {
             return;
         };
-        self.arriving = Some(back.path.clone());
-        self.return_to = back.anchor;
-        self.pending = None;
-        if let Some(o) = self.outside.clone().filter(|_| self.visiting()) {
+        self.jumps.arriving = Some(back.path.clone());
+        self.jumps.return_to = back.anchor;
+        self.jumps.pending = None;
+        if let Some(o) = self.outside.file.clone().filter(|_| self.visiting()) {
             // Its card is still picked: show it again.
-            self.outside = None;
+            self.outside.file = None;
             self.file = None;
-            self.excerpts = None;
+            self.outside.excerpts = None;
             self.sync(cx);
             // Forward goes there again.
-            self.ahead = Some(Definition {
+            self.jumps.ahead = Some(Definition {
                 path: o.path.clone(),
                 name: String::new(),
                 line: o.lines.keys().next().copied(),
@@ -481,14 +537,14 @@ impl DiffPanel {
     /// Shows the lines a jump asked for, once the rows are there: in the
     /// diff when they all are, else in the whole file.
     pub(super) fn show_pending(&mut self, cx: &mut Context<Self>) {
-        let (Some(jump), Some(file)) = (self.pending.clone(), self.file.clone()) else {
+        let (Some(jump), Some(file)) = (self.jumps.pending.clone(), self.file.clone()) else {
             return;
         };
         if self.loading.is_some() {
             return;
         }
         if jump.lines.is_empty() {
-            self.pending = None;
+            self.jumps.pending = None;
             if self.embed.is_some() {
                 // Its header in view: the slots above its rows.
                 let at = self.above().saturating_sub(crate::standard::logic::HEAD);
@@ -502,7 +558,7 @@ impl DiffPanel {
         }
         let side = jump.side.unwrap_or(Side::of(&file));
         if let Some(found) = data::find_lines(&self.body.rows, side, &jump.lines) {
-            self.pending = None;
+            self.jumps.pending = None;
             self.flash_rows(found, cx);
             return;
         }
@@ -514,7 +570,7 @@ impl DiffPanel {
             return;
         }
         // A deleted file has no whole file: the lines the diff has.
-        self.pending = None;
+        self.jumps.pending = None;
         let (from, to) = (
             jump.lines.iter().min().copied().unwrap_or(1),
             jump.lines.iter().max().copied().unwrap_or(1),

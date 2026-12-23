@@ -11,7 +11,7 @@ use kopling_lsp::Language;
 use kopling_lsp::{InstallPlan, InstallStep};
 use serde::{Deserialize, Serialize};
 
-use super::respond;
+use super::{RepoQuery, respond};
 use crate::state::AppState;
 
 #[derive(Deserialize)]
@@ -83,6 +83,25 @@ pub(super) async fn install(
         })
         .await,
         StatusCode::CONFLICT,
+    )
+}
+
+/// Turns language servers on for a pull request's worktree, until kopling
+/// stops or the worktree gets newer commits. They are off there, as they
+/// can run its code.
+pub(super) async fn trust(
+    State(state): State<Arc<AppState>>,
+    Query(at): Query<RepoQuery>,
+) -> Response {
+    respond(
+        tokio::task::spawn_blocking(move || {
+            let (open, _) = state.open(&at.repo)?;
+            let mut pool = open.pool.lock().unwrap_or_else(|e| e.into_inner());
+            pool.trust();
+            Ok(serde_json::json!({}))
+        })
+        .await,
+        StatusCode::BAD_REQUEST,
     )
 }
 

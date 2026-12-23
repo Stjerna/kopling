@@ -21,6 +21,8 @@ mod scrolling;
 pub mod sections;
 mod select;
 mod selecting;
+#[cfg(all(test, feature = "shot"))]
+mod tests;
 pub mod uses;
 mod uses_menu;
 mod visit;
@@ -137,13 +139,6 @@ struct Anchor {
     old_no: Option<u32>,
 }
 
-/// The way back from a jump: the file it left, and where.
-#[derive(Clone, Debug)]
-struct Back {
-    path: String,
-    anchor: Option<Anchor>,
-}
-
 /// What links the open file to others, from the graph.
 #[derive(Default)]
 struct Links {
@@ -225,13 +220,7 @@ pub struct DiffPanel {
     /// The whole file shows for a jump to lines outside the diff, until
     /// another file shows.
     peek: bool,
-    /// Who last changed each line shows, left of the line numbers. Stays
-    /// on from file to file.
-    blame_on: bool,
-    /// The open file's blame, by its path, once loaded.
-    blame: Option<(String, Arc<crate::api::blame::Blame>)>,
-    /// Loads the blame. A newer one takes its place.
-    blame_loading: Option<Task<()>>,
+    blame: loading::BlameColumn,
     body: Body,
     links: Links,
     sections: Rc<Sections>,
@@ -241,14 +230,7 @@ pub struct DiffPanel {
     open: Rc<HashSet<usize>>,
     /// What the summary flags in the open file.
     flags: Vec<crate::summary::data::Flag>,
-    /// The summary steps' notes on the open file's lines.
-    notes: Vec<crate::summary::steps::LineNote>,
-    /// The notes show under their lines. Stays from file to file.
-    notes_on: bool,
-    /// Notes folded to one row, by their label, like "2.3".
-    folded: HashSet<String>,
-    /// The notes that show, each with its rows: what `Row::Note` points at.
-    shown_notes: Rc<Vec<draw::ShownNote>>,
+    notes: loading::Notes,
     scroll: UniformListScrollHandle,
     /// A key's scroll on its way: what is left, when the last frame
     /// moved it, and the offset that frame left. Any other move of the
@@ -256,46 +238,21 @@ pub struct DiffPanel {
     glide: Option<(crate::key_glide::KeyGlide, Instant, Point<Pixels>)>,
     /// Loads the whole file. A newer one takes its place.
     loading: Option<Task<()>>,
-    /// The lines shown around the hunks, past the diff's own.
-    expand: expand::Expand,
-    /// The file's lines, for the lines around its hunks: for which file
-    /// and changes, once loaded.
-    around: Option<Around>,
-    /// Loads them. A newer one takes its place.
-    around_loading: Option<(Arc<FileNode>, Task<()>)>,
-    /// Lines to show once the rows are there.
-    pending: Option<Jump>,
+    around: loading::Around,
     /// The quiet hunk under the mouse.
     lit_hunk: Option<usize>,
-    /// The file a jump or Back is on its way to.
-    arriving: Option<String>,
-    /// Where to go once Back has arrived.
-    return_to: Option<Anchor>,
-    /// Shows as "← Back to…" while the file a jump opened shows.
-    back: Option<Back>,
-    /// Rows that flash, by their index in the list, and which flash.
-    flash: Option<(Rc<HashSet<usize>>, usize)>,
-    flashes: usize,
-    _unflash: Option<Task<()>>,
+    jumps: visit::Jumps,
+    flash: scrolling::Flash,
     /// Ctrl is held: names that can be followed are underlined.
     following: bool,
     /// The open file's line comments, and what is being written.
     comments: comments::LineComments,
     /// Reviewed, Prev and Next, over the code.
     reading: Entity<crate::reading::bar::ReadingBar>,
-    /// Set when the file is outside the diff: then `file` is a stand-in
-    /// with its path, and the rows are excerpts of it.
-    outside: Option<Rc<Outside>>,
-    /// The excerpts' headers and marked lines, once they loaded.
-    excerpts: Option<Rc<Excerpts>>,
-    /// The commit stepped to, when the excerpts were read.
-    step: Option<String>,
+    outside: visit::OutsideFile,
     /// Asks the language server where the types the file mentions are
     /// defined, for ⌘+click. A newer one takes its place.
     asking: Option<Task<()>>,
-    /// The file ⌘+click opened that Back left, for Forward: until another
-    /// file shows.
-    ahead: Option<Definition>,
     /// The code you selected, and the rows it is in.
     picked: Picked,
     /// The list of a name's uses, open after ⌘+click on its definition.
@@ -305,14 +262,6 @@ pub struct DiffPanel {
     /// Find in the file, on ⌘F, while it shows.
     find: Option<find::FindBar>,
     _model: Subscription,
-}
-
-/// A file's lines, as they are at the end of `range` or of `step`.
-struct Around {
-    file: Arc<FileNode>,
-    range: DiffRange,
-    step: Option<String>,
-    lines: Arc<Vec<data::WholeLine>>,
 }
 
 /// The code selection: see `select`. It goes when the rows change.
@@ -373,9 +322,7 @@ impl DiffPanel {
             file: None,
             whole: false,
             peek: false,
-            blame_on: false,
-            blame: None,
-            blame_loading: None,
+            blame: Default::default(),
             body: Body::note(""),
             links: Links::default(),
             sections: Rc::default(),
@@ -385,31 +332,18 @@ impl DiffPanel {
             scroll: UniformListScrollHandle::new(),
             glide: None,
             loading: None,
-            expand: expand::Expand::default(),
-            around: None,
-            around_loading: None,
-            pending: None,
+            around: Default::default(),
             lit_hunk: None,
-            arriving: None,
-            return_to: None,
-            back: None,
-            flash: None,
-            flashes: 0,
-            _unflash: None,
+            jumps: Default::default(),
+            flash: Default::default(),
             following: false,
             comments: Default::default(),
             reading,
-            outside: None,
+            outside: Default::default(),
             asking: None,
-            ahead: None,
             findings: false,
-            notes: Vec::new(),
-            notes_on: true,
-            folded: HashSet::new(),
-            shown_notes: Rc::default(),
+            notes: Default::default(),
             unchanged_links: false,
-            excerpts: None,
-            step: None,
             picked: Picked {
                 selection: None,
                 rows: Rc::default(),
@@ -455,12 +389,12 @@ impl DiffPanel {
 
     /// Whether the Blame button is on.
     pub fn blame_on(&self) -> bool {
-        self.blame_on
+        self.blame.on
     }
 
     /// Whether the steps' notes show, for the Notes button.
     pub fn notes_on(&self) -> bool {
-        self.notes_on
+        self.notes.on
     }
 
     /// The code is selected: it goes when you click elsewhere.
@@ -496,7 +430,7 @@ impl DiffPanel {
         // its ✕.
         if self.visiting()
             && (self.embed.is_some()
-                || self.back.as_ref().map(|b| b.path.as_str()) == model.selected.as_deref())
+                || self.jumps.back.as_ref().map(|b| b.path.as_str()) == model.selected.as_deref())
         {
             return;
         }
@@ -549,9 +483,9 @@ impl DiffPanel {
                     self.lay_out_sections();
                 }
                 let findings = self.model.read(cx).findings.on;
-                if findings != self.findings || notes != self.notes {
+                if findings != self.findings || notes != self.notes.all {
                     self.findings = findings;
-                    self.notes = notes;
+                    self.notes.all = notes;
                     // The same file, with its findings and notes as they are now.
                     self.file = None;
                 }
@@ -644,10 +578,10 @@ impl DiffPanel {
         graph: Option<Arc<Graph>>,
         cx: &mut Context<Self>,
     ) {
-        if self.outside.take().is_some() {
+        if self.outside.file.take().is_some() {
             // A stand-in was there: nothing of it stays.
             self.file = None;
-            self.excerpts = None;
+            self.outside.excerpts = None;
         }
         let same = self.path() == Some(file.path());
         let same_graph = match (&self.links.graph, &graph) {
@@ -661,20 +595,13 @@ impl DiffPanel {
         let anchor = if same {
             self.anchor()
         } else {
-            // A jump or Back brings its way back and its lines along.
-            if self.arriving.take().as_deref() != Some(file.path()) {
-                self.back = None;
-                self.pending = None;
-                self.return_to = None;
-            }
             self.peek = false;
-            self.expand = expand::Expand::default();
-            self.ahead = None;
+            self.around.expand = expand::Expand::default();
             self.open = Rc::default();
-            self.flash = None;
+            self.flash.rows = None;
             self.fresh_scroll();
             self.reset_comments();
-            self.return_to.take()
+            self.jumps.arrive(file.path())
         };
         self.file = Some(file);
         self.range = range;
@@ -689,7 +616,7 @@ impl DiffPanel {
     /// or an outside file's first use. `None` for a file that isn't on
     /// disk, like a deleted one.
     pub(crate) fn editor_line(&self) -> Option<u32> {
-        if let Some(o) = &self.outside {
+        if let Some(o) = &self.outside.file {
             return Some(o.first_line());
         }
         let file = self.file.as_ref().filter(|f| f.new_path.is_some())?;
@@ -717,17 +644,14 @@ impl DiffPanel {
         self.file = None;
         self.find = None;
         self.loading = None;
-        self.expand = expand::Expand::default();
-        self.around = None;
-        self.around_loading = None;
+        self.around = Default::default();
         self.body = Body::note("");
         self.links = Links::default();
         self.sections = Rc::default();
-        self.back = None;
-        self.pending = None;
-        self.flash = None;
-        self.outside = None;
-        self.excerpts = None;
+        self.jumps.forget();
+        self.flash.rows = None;
+        self.outside.file = None;
+        self.outside.excerpts = None;
         self.uses = None;
         self.reset_comments();
         cx.notify();
@@ -774,7 +698,11 @@ impl DiffPanel {
         }
         // New rows, like a whole file that loaded: find in them again.
         self.find_again();
-        let numbers = if self.outside.is_some() { 1.0 } else { 2.0 };
+        let numbers = if self.outside.file.is_some() {
+            1.0
+        } else {
+            2.0
+        };
         let number = digit * self.body.digits.max(2) as f32 + px(16.0);
         let blame = self.blame_shown();
         let blame_w = if blame.is_some() {
@@ -799,21 +727,22 @@ impl DiffPanel {
             following: self.following,
             whole: self.shows_whole(),
             has_whole: self.has_whole(),
-            blame_on: self.blame_on,
+            blame_on: self.blame.on,
             blame,
-            flash: self.flash.clone(),
+            flash: self.flash.rows.clone(),
             open: self.open.clone(),
             panel: cx.entity().downgrade(),
             model: self.model.clone(),
             comments: self.body.shown.clone(),
             excerpts: self
                 .outside
+                .file
                 .as_ref()
-                .map(|_| self.excerpts.clone().unwrap_or_default()),
+                .map(|_| self.outside.excerpts.clone().unwrap_or_default()),
             lit_hunk: self.lit_hunk,
-            notes: self.shown_notes.clone(),
+            notes: self.notes.shown.clone(),
             has_notes: self.has_notes(),
-            notes_on: self.notes_on,
+            notes_on: self.notes.on,
             selection: self.picked.selection,
             selection_bg: cx.theme().selection,
             found: self.find.as_ref().map(|f| f.lit.clone()),

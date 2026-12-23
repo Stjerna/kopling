@@ -64,6 +64,9 @@ pub enum State {
     Failed {
         error: String,
     },
+    /// Not started: the folder is a pull request's worktree, and the user
+    /// didn't turn servers on for it. See [`Pool::trust`].
+    Untrusted,
 }
 
 /// A place in the repo: where a name is used, or defined.
@@ -96,6 +99,8 @@ pub struct Pool {
     ready_timeout: Duration,
     slots: HashMap<Language, Slot>,
     states: HashMap<Language, State>,
+    /// Servers may start. See [`Pool::trust`].
+    trusted: bool,
 }
 
 impl Pool {
@@ -105,7 +110,33 @@ impl Pool {
             ready_timeout,
             slots: HashMap::new(),
             states: HashMap::new(),
+            trusted: !holds_a_pull_request(root),
         }
+    }
+
+    /// Lets servers start in a pull request's worktree. They stay off
+    /// there until the user asks for them, as a server can run the code it
+    /// reads: rust-analyzer runs build scripts, and kopling starts a
+    /// project's own `tsc`. Other folders are trusted from the start.
+    pub fn trust(&mut self) {
+        self.trusted = true;
+        self.slots.retain(|_, slot| {
+            !matches!(
+                slot,
+                Slot::Unavailable(Status {
+                    state: State::Untrusted,
+                    ..
+                })
+            )
+        });
+    }
+
+    /// Stops every server, and takes [`Pool::trust`] back: call it before
+    /// the worktree gets newer commits, which nobody has looked at.
+    pub fn distrust(&mut self) {
+        self.slots.clear();
+        self.states.clear();
+        self.trusted = !holds_a_pull_request(&self.root);
     }
 
     /// Starts the server for `language` if needed, sends it the current
@@ -175,6 +206,10 @@ impl Pool {
             update,
             state,
         };
+        // Before looking for a server: that runs the project's own `tsc`.
+        if !self.trusted {
+            return Err(status(None, None, State::Untrusted));
+        }
         let Some((name, program, args)) = self.find_server(family, files) else {
             kopling_log::info!("no {} language server found", family.family_name());
             let install = candidates(family).1.to_string();
@@ -395,6 +430,18 @@ impl Pool {
         out.sort_by_key(|s| s.language);
         out
     }
+}
+
+/// Whether `root` is in the folder where kopling checks out pull and merge
+/// requests.
+fn holds_a_pull_request(root: &Path) -> bool {
+    kopling_dirs::pr_worktrees_dir().is_some_and(|dir| is_inside(root, &dir))
+}
+
+/// Whether `path` is in `dir`, past any links on the way to either.
+fn is_inside(path: &Path, dir: &Path) -> bool {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    path.starts_with(dir) || real(path).starts_with(real(dir))
 }
 
 /// The first of the family's servers that is installed.
@@ -648,6 +695,34 @@ mod tests {
         assert!(serves(Path::new("src/lib.rs")));
         assert_eq!(language_id(Path::new("main.tf")), "terraform");
         assert_eq!(language_id(Path::new("prod.tfvars")), "terraform-vars");
+    }
+
+    #[test]
+    fn a_link_into_the_worktrees_is_still_inside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let worktrees = tmp.path().join("pr-worktrees");
+        let one = worktrees.join("github.com/owner/app-pr-7");
+        std::fs::create_dir_all(&one).unwrap();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&one, &link).unwrap();
+        assert!(is_inside(&one, &worktrees));
+        assert!(is_inside(&link, &worktrees));
+        assert!(!is_inside(tmp.path(), &worktrees));
+        // No worktree made yet.
+        assert!(!is_inside(tmp.path(), &tmp.path().join("none")));
+    }
+
+    #[test]
+    fn an_untrusted_pool_starts_nothing_until_told_to() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut pool = Pool::new(tmp.path(), Duration::from_secs(1));
+        assert!(pool.trusted, "a folder of your own");
+        pool.trusted = false;
+        let file: (&Path, &[u8]) = (Path::new("a.rs"), b"fn a() {}");
+        assert!(!pool.prepare(Language::Rust, &[file]));
+        assert!(matches!(pool.statuses()[0].state, State::Untrusted));
+        pool.trust();
+        assert!(pool.statuses().is_empty(), "looks for a server next time");
     }
 
     #[test]

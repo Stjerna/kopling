@@ -238,10 +238,9 @@ impl Server {
             .set_read_timeout(Some(Duration::from_secs(30)))
             .unwrap();
         let path = format!("/api/events?repo={}", encode(&repo.to_string_lossy()));
-        // `EventSource` can't send headers: tabs send the cookie.
         let head = format!(
             "GET {path} HTTP/1.1\r\nhost: 127.0.0.1:{port}\r\naccept: text/event-stream\r\n\
-             cookie: canvas-session-{port}={}\r\n\r\n",
+             x-canvas-token: {}\r\n\r\n",
             self.token,
             port = self.port,
         );

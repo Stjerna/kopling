@@ -37,13 +37,16 @@ pub struct PullWorktree {
 
 /// Checks out change request `number` on `kind`, downloaded already with
 /// `range`, in a worktree under `under`. One made before for it is used
-/// again, on its newest commits.
+/// again, on its newest commits. Before the folder gets commits it didn't
+/// have, `before_new` gets its path: language servers there must stop, as
+/// they would run code nobody has looked at.
 pub fn checkout(
     repo: &Repository,
     kind: HostKind,
     number: u64,
     range: DiffRange,
     under: &Path,
+    before_new: impl FnOnce(&Path),
 ) -> Result<PullWorktree> {
     let site = Site::of(repo)?;
     let dir = folder(under, &site.host, &site.path, kind, number)?;
@@ -60,6 +63,13 @@ pub fn checkout(
             );
         }
         let wt_root = repo_root(&wt)?;
+        let commit = |r: &Repository, name: &str| {
+            let commit = r.revparse_single(name).and_then(|o| o.peel_to_commit());
+            commit.map(|c| c.id()).ok()
+        };
+        if commit(&wt, "HEAD") != commit(repo, &pr_ref) {
+            before_new(&wt_root);
+        }
         git(
             &wt_root,
             &["checkout", "-q", "--detach", &pr_ref],
@@ -73,6 +83,8 @@ pub fn checkout(
         if let Some(parent) = dir.parent() {
             fs::create_dir_all(parent)?;
         }
+        // It may be open still from before it was removed.
+        before_new(&dir);
         let path = dir.to_string_lossy();
         git(
             &root,

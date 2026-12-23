@@ -479,23 +479,6 @@ fn shows_ready(state: kopling_agents::State, shown: std::time::Duration) -> bool
     }
 }
 
-#[derive(Deserialize)]
-pub(super) struct CommandQuery {
-    repo: std::path::PathBuf,
-    kind: Kind,
-    resume: Option<String>,
-}
-
-/// The command to open an agent yourself, when neither host is here.
-pub(super) async fn command(Query(q): Query<CommandQuery>) -> Json<String> {
-    Json(Hosts::command(
-        &q.repo,
-        q.kind,
-        q.resume.as_deref(),
-        &kopling_agents::Commands::load(),
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::{SETTLE, shows_ready};

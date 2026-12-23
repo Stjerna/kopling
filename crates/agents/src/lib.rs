@@ -430,18 +430,6 @@ impl Hosts {
         };
         terminal.start(repo, kind, &args, &cx)
     }
-
-    /// The command that opens `kind` in `repo`, for you to run when
-    /// neither host is here.
-    pub fn command(repo: &Path, kind: Kind, resume: Option<&str>, commands: &Commands) -> String {
-        let mut words = vec![quote(commands.of(kind))];
-        words.extend(resume.and_then(|id| kind.resume(id)).unwrap_or_default());
-        format!(
-            "cd {} && {}",
-            quote(&repo.to_string_lossy()),
-            words.join(" ")
-        )
-    }
 }
 
 fn quote(s: &str) -> String {
@@ -630,24 +618,9 @@ mod tests {
     }
 
     #[test]
-    fn the_command_to_run_yourself() {
-        assert_eq!(
-            Hosts::command(
-                Path::new("/r/my app"),
-                Kind::ClaudeCode,
-                Some("abc"),
-                &Commands::default()
-            ),
-            "cd '/r/my app' && claude --resume abc"
-        );
-        assert_eq!(
-            Hosts::command(Path::new("/r"), Kind::Pi, None, &Commands::default()),
-            "cd /r && pi"
-        );
-        let acme = Commands::default().with(Kind::ClaudeCode, "acme-claude");
-        assert_eq!(
-            Hosts::command(Path::new("/r"), Kind::ClaudeCode, Some("abc"), &acme),
-            "cd /r && acme-claude --resume abc"
-        );
+    fn quotes_what_a_shell_would_split() {
+        assert_eq!(quote("/r/app"), "/r/app");
+        assert_eq!(quote("/r/my app"), "'/r/my app'");
+        assert_eq!(quote("it's"), r"'it'\''s'");
     }
 }

@@ -120,6 +120,10 @@ pub fn summary(graph: &Graph) {
                     format!("not installed. Install with: {install}")
                 }
                 State::Failed { error } => format!("failed: {error}"),
+                State::Untrusted => {
+                    "off: this is a pull request's worktree, and a server can run its code"
+                        .to_string()
+                }
             };
             println!("  {:?} ({server}): {state}", status.language);
         }

@@ -14,7 +14,7 @@ use anyhow::{Context as _, Result, bail};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-/// Header programs send their session token in. Tabs use a cookie.
+/// The header programs send their session token in.
 const TOKEN_HEADER: &str = "x-canvas-token";
 
 /// The server, as every part of the app shares it. Clones talk to the
@@ -183,7 +183,12 @@ impl Server {
     pub fn find() -> Option<Server> {
         let file = kopling_dirs::state_dir()?.join("server.json");
         let info: Info = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
-        let url = format!("http://127.0.0.1:{}/api/session", info.port);
+        Self::on_port(info.port, info.version)
+    }
+
+    /// The server on `port`, with a new session, if one answers there.
+    pub(crate) fn on_port(port: u16, version: String) -> Option<Server> {
+        let url = format!("http://127.0.0.1:{port}/api/session");
         let body = agent()
             .post(&url)
             .send_empty()
@@ -192,8 +197,8 @@ impl Server {
             .read_to_string()
             .ok()?;
         let mut session: Session = serde_json::from_str(&body).ok()?;
-        session.port = info.port;
-        session.version = info.version;
+        session.port = port;
+        session.version = version;
         Some(Server {
             at: Arc::new(RwLock::new(session)),
         })

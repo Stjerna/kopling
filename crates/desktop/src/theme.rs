@@ -7,12 +7,14 @@ use std::sync::{OnceLock, RwLock};
 use gpui_kit::{FontStyle, FontWeight, HighlightStyle, Hsla, Rgba, Window, WindowAppearance};
 
 use crate::diff::data::Syntax;
-use crate::themes::logic::{self, Colors, Scheme, Theme};
+use crate::themes::logic::{self, Colors, Decor, Scheme, Theme};
 
 #[derive(Clone, Copy)]
 pub struct Palette {
     /// The theme is dark: light text on a dark ground.
     pub dark: bool,
+    /// What the theme draws besides its colors.
+    pub decor: Decor,
     pub bg: Hsla,
     pub surface: Hsla,
     pub surface_2: Hsla,
@@ -166,6 +168,7 @@ impl Palette {
         };
         Palette {
             dark: theme.base == Scheme::Dark,
+            decor: theme.decor,
             bg: c("bg"),
             surface: c("surface"),
             surface_2: c("surface-2"),

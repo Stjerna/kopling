@@ -3,6 +3,17 @@
 
 use super::*;
 
+/// Rows that flash, after a jump to them.
+#[derive(Default)]
+pub(super) struct Flash {
+    /// Which rows, by their index in the list, and which flash it is.
+    pub(super) rows: Option<(Rc<HashSet<usize>>, usize)>,
+    /// Counts the flashes, so a second one on the same rows shows.
+    count: usize,
+    /// Ends it once it faded.
+    fading: Option<Task<()>>,
+}
+
 impl DiffPanel {
     /// How many rows the sections take, above the diff's.
     pub(super) fn above(&self) -> usize {
@@ -131,19 +142,19 @@ impl DiffPanel {
         };
         self.scroll
             .scroll_to_item_strict(above + first, ScrollStrategy::Center);
-        self.flashes += 1;
-        self.flash = Some((
+        self.flash.count += 1;
+        self.flash.rows = Some((
             Rc::new(found.into_iter().map(|i| above + i).collect()),
-            self.flashes,
+            self.flash.count,
         ));
         // Gone once faded, so it doesn't flash again when scrolled back
         // into view.
-        self._unflash = Some(cx.spawn(async move |this, cx| {
+        self.flash.fading = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(1700))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.flash = None;
+                this.flash.rows = None;
                 cx.notify();
             });
         }));

@@ -79,7 +79,7 @@ impl DiffPanel {
                 ))),
             );
         }
-        if let Some(n) = code.new_no.filter(|_| self.outside.is_none()) {
+        if let Some(n) = code.new_no.filter(|_| self.outside.file.is_none()) {
             menu = menu.item(
                 PopupMenuItem::new("Open in editor here")
                     .on_click(on(Box::new(move |p, _, cx| p.open_in_editor(Some(n), cx)))),

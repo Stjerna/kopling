@@ -20,6 +20,9 @@ kopling-server.workspace = true
 clap = { version = "4.6.7", features = ["derive"] }
 git2.workspace = true
 inquire = "0.9.4"
+# Checks a release's signature before it is installed: `update`. By
+# minisign's own author, with no dependencies.
+minisign-verify = "0.3.2"
 serde.workspace = true
 serde_json.workspace = true
 tokio = { version = "1.53.3", features = ["rt-multi-thread", "macros"] }

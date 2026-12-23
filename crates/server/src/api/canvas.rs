@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use anyhow::{Result, bail};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Json, Response};
+use axum::response::{IntoResponse, Response};
 use kopling_git::actions::SyncState;
 use kopling_git::remote::Remote;
 use kopling_git::{DiffRange, NewSide, Side};
@@ -613,15 +613,6 @@ pub(super) async fn blame(
         })
         .await,
         StatusCode::BAD_REQUEST,
-    )
-}
-
-/// Lays out the canvas the page shows: its boxes, cards and links. The
-/// desktop app calls the same crate.
-pub(super) async fn lay_out(Json(input): Json<kopling_canvas::Input>) -> Response {
-    respond(
-        tokio::task::spawn_blocking(move || Ok(kopling_canvas::lay_out(&input))).await,
-        StatusCode::INTERNAL_SERVER_ERROR,
     )
 }
 

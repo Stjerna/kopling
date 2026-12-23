@@ -32,6 +32,16 @@ impl Scheme {
     }
 }
 
+/// What a built-in theme draws besides its colors: see `decor.rs`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Decor {
+    #[default]
+    None,
+    Christmas,
+    Pride,
+}
+
 /// A theme: colors on top of the light or dark one.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Theme {
@@ -41,6 +51,8 @@ pub struct Theme {
     pub base: Scheme,
     #[serde(default)]
     pub colors: Colors,
+    #[serde(default)]
+    pub decor: Decor,
     /// From a theme file, not built in.
     #[serde(skip)]
     pub file: bool,
@@ -682,6 +694,7 @@ mod tests {
                 name: "Mine".into(),
                 base: Scheme::Dark,
                 colors: Colors::new(),
+                decor: Decor::None,
                 file: false,
             }],
             ..Default::default()

@@ -23,9 +23,9 @@ pub struct ReviewDialog {
     target: Target,
     /// The pull request as GitHub has it now, or why it couldn't be read.
     info: Option<Result<ReviewInfo, String>>,
-    body: Entity<TextareaState>,
+    pub(super) body: Entity<TextareaState>,
     sending: Option<ReviewVerdict>,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     _changes: Subscription,
 }
 

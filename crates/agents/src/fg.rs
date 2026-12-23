@@ -26,7 +26,9 @@ pub(crate) struct Program {
 pub(crate) fn every_tty() -> Result<HashMap<String, Program>> {
     let out = run(
         Path::new("ps"),
-        &["-A", "-o", "pid=,pgid=,tpgid=,tty=,args="],
+        // -ww: whole lines. Else ps cuts them to the terminal's width, or
+        // to COLUMNS, and an agent's name can be past that.
+        &["-A", "-ww", "-o", "pid=,pgid=,tpgid=,tty=,args="],
         None,
         Duration::from_secs(2),
     )?;

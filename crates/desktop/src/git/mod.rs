@@ -14,6 +14,8 @@
 pub mod data;
 pub mod dialogs;
 pub mod logic;
+#[cfg(all(test, feature = "shot"))]
+mod tests;
 
 use std::time::Duration;
 

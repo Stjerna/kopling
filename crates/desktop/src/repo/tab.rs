@@ -13,6 +13,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::canvas::CanvasView;
+use crate::decor::{DecorView, Part};
 use crate::diff::DiffPanel;
 use crate::frames::Frames;
 use crate::keys::{self, Close, Refresh, Shortcuts};
@@ -21,6 +22,7 @@ use crate::repo::top_bar::top_bar;
 use crate::saved_view;
 use crate::server::Server;
 use crate::theme::Palette;
+use crate::themes::logic::Decor;
 use crate::widgets::{spot, toast};
 
 /// A side panel is at least this wide, and at most this.
@@ -61,6 +63,9 @@ pub struct Tab {
     summary: Entity<crate::summary::panel::SummaryPanel>,
     /// The Standard view's page, in the canvas's place while it shows.
     page: Entity<crate::standard::page::Page>,
+    /// The theme's strip under the top bar, and what is behind the canvas.
+    trim: Entity<DecorView>,
+    sky: Entity<DecorView>,
     focus: FocusHandle,
     resize: Option<Resize>,
     _model: Subscription,
@@ -116,6 +121,8 @@ impl Tab {
             history,
             summary,
             page,
+            trim: cx.new(|_| DecorView::new(Part::Trim)),
+            sky: cx.new(|_| DecorView::new(Part::Sky)),
             focus,
             resize: None,
             _model: observe,
@@ -475,6 +482,9 @@ impl Render for Tab {
                 cx.listener(|this, _, _, cx| this.end_resize(cx)),
             )
             .child(top_bar(&self.model, wide, pal, cx))
+            .when(pal.decor != Decor::None, |el| {
+                el.child(div().flex_none().w_full().child(self.trim.clone()))
+            })
             // Bars under the top bar, one line each.
             .children(crate::steps::bar(&self.model, pal, cx).map(|b| spot(b, "steps")))
             .child(
@@ -492,6 +502,9 @@ impl Render for Tab {
                             .min_w_0()
                             .h_full()
                             .relative()
+                            .when(pal.decor == Decor::Christmas && !standard, |el| {
+                                el.child(div().absolute().inset_0().child(self.sky.clone()))
+                            })
                             .child(main.cached(StyleRefinement::default().size_full()))
                             .children(crate::progress::top_bar(&self.model, pal, cx)),
                     )

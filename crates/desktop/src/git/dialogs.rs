@@ -83,7 +83,7 @@ pub struct CommitForm {
     picks: Picks,
     message: Entity<TextareaState>,
     busy: bool,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     /// The folders to show before names that clash.
     hints: HashMap<String, String>,
     _changes: Subscription,

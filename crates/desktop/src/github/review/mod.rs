@@ -17,6 +17,8 @@
 pub mod dialog;
 pub mod logic;
 pub mod pulls;
+#[cfg(all(test, feature = "shot"))]
+mod tests;
 
 use std::collections::HashMap;
 use std::rc::Rc;

@@ -1,6 +1,7 @@
 //! Drawing the canvas: boxes, cards, links and their notes.
 
 use super::*;
+use crate::themes::logic::Decor;
 
 impl CanvasView {
     /// The canvas: every box, card and line that shows.
@@ -218,6 +219,8 @@ impl CanvasView {
         };
 
         let mut sink = Sink::default();
+        // Snow on the cards, over them all.
+        let mut caps = Vec::new();
         let mut rects: HashMap<&str, (Rect, bool)> = HashMap::new();
         // What is held draws over the rest.
         let order: Vec<usize> = match held {
@@ -236,6 +239,11 @@ impl CanvasView {
                 continue;
             };
             let hover = hovered == Some(n.id.as_str());
+            if pal.decor == Decor::Christmas && matches!(n.face, Face::File(_) | Face::Outside(_)) {
+                let path = n.kind.path().unwrap_or(n.id.as_str());
+                let dim = !near(path) || filtered.fades(&n.id, &n.kind);
+                crate::decor::snow_cap(&mut caps, p, dim);
+            }
             match (&n.face, &n.kind) {
                 (Face::Repo { name }, NodeKind::Repo { index }) => {
                     let color = pal.repos[index % pal.repos.len()];
@@ -324,6 +332,7 @@ impl CanvasView {
                 _ => {}
             }
         }
+        sink.cards.append(&mut caps);
         let Sink {
             boxes,
             cards,
@@ -466,11 +475,11 @@ impl CanvasView {
                 } else if api {
                     pal.renamed.opacity(0.7)
                 } else {
-                    pal.muted.opacity(0.6)
+                    crate::decor::line(i, &pal).unwrap_or(pal.muted.opacity(0.6))
                 },
                 width: if pointed {
                     2.5
-                } else if lit || api {
+                } else if lit || api || pal.decor == Decor::Pride {
                     2.0
                 } else {
                     1.25

@@ -3531,7 +3531,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kopling-canvas"
-version = "0.54.0"
+version = "0.55.0"
 dependencies = [
  "kopling-layout",
  "serde",
@@ -3539,7 +3539,7 @@ dependencies = [
 
 [[package]]
 name = "kopling-desktop"
-version = "0.54.0"
+version = "0.55.0"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -3564,18 +3564,18 @@ dependencies = [
 
 [[package]]
 name = "kopling-dirs"
-version = "0.54.0"
+version = "0.55.0"
 
 [[package]]
 name = "kopling-layout"
-version = "0.54.0"
+version = "0.55.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "kopling-log"
-version = "0.54.0"
+version = "0.55.0"
 dependencies = [
  "kopling-dirs",
  "tracing",

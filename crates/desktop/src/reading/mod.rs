@@ -435,7 +435,7 @@ pub fn progress(model: &Entity<Model>, pal: Palette, cx: &App) -> Option<AnyElem
         .rounded_full()
         .bg(pal.surface_2)
         .overflow_hidden()
-        .child(div().h_full().w(px(filled)).bg(pal.added));
+        .child(crate::decor::filled(filled, 48.0, &pal));
     let icon = svg()
         .path("icons/circle-check.svg")
         .size(px(15.0))

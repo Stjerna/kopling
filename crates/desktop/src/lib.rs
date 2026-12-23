@@ -9,6 +9,7 @@ pub mod canvas;
 pub mod cards;
 pub mod comments;
 pub mod control;
+pub mod decor;
 pub mod diff;
 pub mod diff_view;
 pub mod editor;
@@ -61,6 +62,8 @@ pub mod steps;
 pub mod stopped;
 pub mod summary;
 pub mod tabs;
+#[cfg(all(test, feature = "shot"))]
+pub mod testing;
 pub mod text;
 pub mod theme;
 pub mod themes;

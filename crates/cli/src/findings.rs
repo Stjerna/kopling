@@ -105,6 +105,7 @@ pub fn listing(graph: &Graph) -> String {
                 State::Indexing => "was still indexing",
                 State::Missing { .. } => "is not installed",
                 State::Failed { .. } => "failed",
+                State::Untrusted => "is off in a pull request's worktree",
             };
             Some(format!("{} {why}", status.language))
         })

@@ -21,6 +21,12 @@ pub fn install(server: &Server, language: &str) -> Result<InstallPlan> {
     server.post("/api/lsp/install", &json!({ "language": language }))
 }
 
+/// Turns language servers on for `repo`, a pull request's worktree.
+pub fn trust(server: &Server, repo: &str) -> Result<()> {
+    let _: serde_json::Value = server.post_in("/api/lsp/trust", Some(repo), &json!({}))?;
+    Ok(())
+}
+
 /// Every install since the server started.
 pub fn installs(server: &Server) -> Result<Vec<ServerInstall>> {
     server.get("/api/lsp/installs", None, "")

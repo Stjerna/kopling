@@ -1,5 +1,5 @@
-//! Keeps other websites out: requests must name this server, come from
-//! its own page, and carry a session token.
+//! Keeps other websites out: requests must name this server, not come
+//! from another website, and carry a session token.
 
 use std::sync::Arc;
 
@@ -8,10 +8,9 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
-use crate::session;
 use crate::state::AppState;
 
-/// Header programs send their session token in. Tabs use a cookie.
+/// The header programs send their session token in.
 const TOKEN_HEADER: &str = "x-canvas-token";
 
 /// Only answers requests addressed to this server by name. This stops DNS
@@ -59,25 +58,15 @@ pub(crate) async fn check_origin(
     }
 }
 
-/// Checks the session token, from the header or from the tab's cookie.
+/// Checks the session token.
 pub(crate) async fn check_token(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     request: Request,
     next: Next,
 ) -> Response {
-    let header = headers.get(TOKEN_HEADER).and_then(|h| h.to_str().ok());
-    let cookie = format!("{}=", session::cookie_name(state.port));
-    let cookie = headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|h| h.to_str().ok())
-        .flat_map(|h| h.split(';'))
-        .find_map(|pair| pair.trim().strip_prefix(cookie.as_str()));
-    if header
-        .or(cookie)
-        .is_some_and(|token| state.sessions.valid(token))
-    {
+    let token = headers.get(TOKEN_HEADER).and_then(|h| h.to_str().ok());
+    if token.is_some_and(|token| state.sessions.valid(token)) {
         next.run(request).await
     } else {
         (

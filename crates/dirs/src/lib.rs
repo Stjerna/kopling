@@ -72,6 +72,12 @@ pub fn data_dir() -> Option<PathBuf> {
     }
 }
 
+/// Where pull and merge requests are checked out, each in a worktree of
+/// its own. The code in it is someone else's.
+pub fn pr_worktrees_dir() -> Option<PathBuf> {
+    Some(data_dir()?.join("pr-worktrees"))
+}
+
 /// The tutorial's demo repos. Rebuilt each time the tour starts, so
 /// nothing here is the user's own.
 pub fn tutorial_dir() -> Option<PathBuf> {

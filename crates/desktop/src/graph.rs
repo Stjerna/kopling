@@ -529,6 +529,9 @@ pub enum LspState {
     Failed {
         error: String,
     },
+    /// Not started: the repo is a pull request's worktree, and the user
+    /// didn't turn servers on for it.
+    Untrusted,
 }
 
 #[cfg(test)]

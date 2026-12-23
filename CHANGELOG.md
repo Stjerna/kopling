@@ -4,6 +4,26 @@ Each release lists what was added, changed or removed. The release
 script copies the section for the tag into the release notes, and
 stops if there is none.
 
+## v0.55.0
+
+### Added
+
+- Two new dark themes in **Settings › Theme**, with more than colors:
+  - **Christmas**: snow falls behind the cards and lies on top of them,
+    a string of lights hangs under the top bar, and the progress bar is
+    a candy cane.
+  - **Pride**: the flag's stripes under the top bar, and the lines
+    between cards and the progress bar in its colors.
+
+### Changed
+
+- `kopling update` installs only releases signed with kopling's own key.
+  If the signature is missing or wrong, it installs nothing and says why.
+- In a pull request that kopling checked out to its own folder, language
+  servers stay off until you pick **Turn on** in the top bar's list.
+  They can run code from the project, so opening a stranger's pull
+  request could run its code before.
+
 ## v0.54.0
 
 ### Added

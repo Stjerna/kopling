@@ -88,6 +88,27 @@ pub(crate) struct AppState {
 }
 
 impl AppState {
+    /// Stops the language servers of the repo at `root`, if it is open,
+    /// and takes back the user's word to run them there: see
+    /// [`Pool::distrust`]. Waits for a check that runs. The folder itself
+    /// may be gone, but not the one it is in.
+    pub(crate) fn distrust(&self, root: &Path) {
+        let real = |path: &Path| {
+            let parent = path.parent().and_then(|p| p.canonicalize().ok());
+            Some(parent?.join(path.file_name()?))
+        };
+        let wanted = real(root);
+        let open: Vec<_> = {
+            let repos = self.repos.lock().unwrap_or_else(|e| e.into_inner());
+            let same = |at: &&Arc<OpenRepo>| at.root == root || real(&at.root) == wanted;
+            repos.values().filter(same).cloned().collect()
+        };
+        for open in open {
+            let mut pool = open.pool.lock().unwrap_or_else(|e| e.into_inner());
+            pool.distrust();
+        }
+    }
+
     /// Opens the repo at `path`, and keeps its language servers for next
     /// time. Blocks, so call it from `spawn_blocking`.
     pub(crate) fn open(&self, path: &Path) -> Result<(Arc<OpenRepo>, Repository)> {

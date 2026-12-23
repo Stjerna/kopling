@@ -3,10 +3,10 @@
 //! line comments. All under `/api/host`. The repo's main remote says
 //! which host answers.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use axum::Router;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -299,6 +299,7 @@ async fn worktree(
     Query(at): Query<RepoQuery>,
     Json(body): Json<OpenBody>,
 ) -> Response {
+    let app = state.clone();
     git_action(state, at.repo, move |_, repo| {
         let under = worktrees_dir()?;
         let host = host_of(repo)?;
@@ -307,17 +308,15 @@ async fn worktree(
             None => host.base(repo, body.number)?,
         };
         let range = host.open(repo, body.number, &base)?;
-        kopling_hosts::worktrees::checkout(repo, host.kind(), body.number, range, &under)
+        let stop = |root: &Path| app.distrust(root);
+        kopling_hosts::worktrees::checkout(repo, host.kind(), body.number, range, &under, stop)
     })
     .await
 }
 
 /// Where change requests' worktrees are kept.
 fn worktrees_dir() -> Result<PathBuf> {
-    match kopling_dirs::data_dir() {
-        Some(data) => Ok(data.join("pr-worktrees")),
-        None => bail!("no folder to keep worktrees in"),
-    }
+    kopling_dirs::pr_worktrees_dir().context("no folder to keep worktrees in")
 }
 
 /// The change requests' worktrees kopling made, for Settings.

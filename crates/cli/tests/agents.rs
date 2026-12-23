@@ -228,16 +228,3 @@ fn a_summary_ask_tells_the_agent_to_use_kopling_summary() {
     assert!(typed.contains("kopling summary"), "{typed}");
     assert!(typed.contains(&*a.root.to_string_lossy()), "{typed}");
 }
-
-#[test]
-fn the_command_to_open_an_agent_yourself() {
-    let a = Agents::new();
-    let path = format!(
-        "/api/agents/command?repo={}&kind=claude_code",
-        encode(&a.root.to_string_lossy())
-    );
-    let command = a.server.get(&path).json();
-    let command = command.as_str().unwrap();
-    assert!(command.contains("claude"), "{command}");
-    assert!(command.contains(&*a.root.to_string_lossy()), "{command}");
-}

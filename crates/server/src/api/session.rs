@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use axum::extract::{ConnectInfo, State};
-use axum::http::{StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use serde::Serialize;
 
@@ -13,12 +13,12 @@ use crate::state::AppState;
 
 #[derive(Serialize)]
 pub(super) struct Session {
-    /// For the `x-canvas-token` header. Tabs use the cookie instead.
+    /// For the `x-canvas-token` header.
     token: String,
 }
 
 /// Starts a session, if the connection comes from the user running the
-/// server. Tabs get the token as a cookie their scripts can't read.
+/// server.
 pub(super) async fn start(
     State(state): State<Arc<AppState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -34,13 +34,8 @@ pub(super) async fn start(
     if let Some(why) = refused {
         return (StatusCode::FORBIDDEN, why).into_response();
     }
-    let token = match state.sessions.start() {
-        Ok(token) => token,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")).into_response(),
-    };
-    let cookie = format!(
-        "{}={token}; Path=/; HttpOnly; SameSite=Strict",
-        crate::session::cookie_name(state.port)
-    );
-    ([(header::SET_COOKIE, cookie)], Json(Session { token })).into_response()
+    match state.sessions.start() {
+        Ok(token) => Json(Session { token }).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")).into_response(),
+    }
 }

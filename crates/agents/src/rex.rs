@@ -91,7 +91,13 @@ pub(crate) struct Program {
 /// `program`'s command line, from `ps`.
 fn args_of(pid: u32) -> Option<String> {
     let pid = pid.to_string();
-    let out = run(Path::new("ps"), &["-o", "args=", "-p", &pid], None, LIMIT).ok()?;
+    let out = run(
+        Path::new("ps"),
+        &["-ww", "-o", "args=", "-p", &pid],
+        None,
+        LIMIT,
+    )
+    .ok()?;
     let args = out.stdout.trim();
     (out.ok && !args.is_empty()).then(|| args.to_string())
 }

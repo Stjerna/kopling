@@ -1,0 +1,3 @@
+# The keys kopling's releases are signed with, for `kopling update`: see
+# crates/cli/src/update.rs. scripts/release/new-key.sh adds one.
+RWRIMBjWYiDokKlMyDyeKh9dHgx7uPU6hK//MvuycYKYdsyXueKml3Ys

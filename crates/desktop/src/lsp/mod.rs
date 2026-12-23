@@ -16,6 +16,8 @@
 pub mod data;
 mod install;
 pub mod logic;
+#[cfg(all(test, feature = "shot"))]
+mod tests;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -28,9 +30,9 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::api;
-use crate::graph::{DiffRange, Graph, LspState};
+use crate::graph::{DiffRange, Graph, LspState, LspStatus};
 use crate::keys::{self, Close};
-use crate::repo::model::{Loaded, Model, load};
+use crate::repo::model::{Loaded, Model, Source, load};
 use crate::server::Server;
 use crate::theme::Palette;
 use crate::widgets::{spot, with_popover};
@@ -165,6 +167,24 @@ impl Model {
         self.reload(cx);
     }
 
+    /// Turns the servers on for the repo at `path`, a pull request's
+    /// worktree, and checks the links again.
+    pub(crate) fn trust_repo(&mut self, path: String, cx: &mut Context<Self>) {
+        let server = self.server.clone();
+        let work = cx.background_spawn(async move { api::lsp::trust(&server, &path) });
+        cx.spawn(async move |this, cx| {
+            let done = work.await;
+            let _ = this.update(cx, |m, cx| match done {
+                Ok(()) => m.recheck_links(cx),
+                Err(e) => {
+                    m.lsp.error = Some(format!("{e:#}"));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Opens the pill's list of servers, or closes it.
     pub fn toggle_lsp(&mut self, cx: &mut Context<Self>) {
         self.lsp.open = !self.lsp.open;
@@ -253,10 +273,50 @@ pub fn pill(model: &Entity<Model>, pal: Palette, cx: &App) -> Option<AnyElement>
     )
 }
 
+/// The row of a pull request's worktree, where the servers are off until
+/// you turn them on.
+fn untrusted_row(model: &Entity<Model>, repo: &Source, pal: Palette) -> Div {
+    let request = repo.range.as_ref().and_then(|r| r.change_request());
+    let request = request.map(|(host, n)| host.label(n));
+    let said = logic::untrusted(request.as_deref());
+    let (model, path) = (model.clone(), repo.path.clone());
+    let button = install::small(format!("trust:{}", repo.name), "Turn on".into(), false, pal)
+        .on_click(move |_, _, cx| model.update(cx, |m, cx| m.trust_repo(path.clone(), cx)));
+    bullet(
+        status_line(&repo.name, None, &said, true, pal),
+        Some(div().flex().child(button)),
+        pal,
+    )
+}
+
+/// One line of the list, with what goes `below` it.
+fn bullet(line: StyledText, below: Option<Div>, pal: Palette) -> Div {
+    div()
+        .flex()
+        .gap(px(6.0))
+        .child(div().flex_none().text_color(pal.muted).child("•"))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(line)
+                .children(below),
+        )
+}
+
 /// The list of servers under the pill.
 fn popover(model: &Entity<Model>, graph: &Arc<Graph>, pal: Palette, cx: &App) -> Div {
     let m = model.read(cx);
-    let rows = graph.lsp.iter().map(|s| {
+    let off = |s: &LspStatus| s.state == LspState::Untrusted;
+    let untrusted = m
+        .repos
+        .iter()
+        .filter(|r| r.graph.as_ref().is_some_and(|g| g.lsp.iter().any(off)))
+        .map(|r| untrusted_row(model, r, pal));
+    let rows = graph.lsp.iter().filter(|s| !off(s)).map(|s| {
         let warn = s.state != LspState::Ready;
         let ask = match &s.state {
             LspState::Missing {
@@ -283,20 +343,8 @@ fn popover(model: &Entity<Model>, graph: &Arc<Graph>, pal: Palette, cx: &App) ->
             }
             None => (logic::describe(s), warn, None),
         };
-        div()
-            .flex()
-            .gap(px(6.0))
-            .child(div().flex_none().text_color(pal.muted).child("•"))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(status_line(s, &said, warn, pal))
-                    .children(below),
-            )
+        let line = status_line(&s.language, s.server.as_deref(), &said, warn, pal);
+        bullet(line, below, pal)
     });
     div()
         .absolute()
@@ -323,12 +371,25 @@ fn popover(model: &Entity<Model>, graph: &Arc<Graph>, pal: Palette, cx: &App) ->
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Language servers"),
         )
-        .child(div().flex().flex_col().gap(px(4.0)).children(rows))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .children(rows)
+                .children(untrusted),
+        )
 }
 
 /// "**Rust** (rust-analyzer): ready", as one text that wraps.
-fn status_line(s: &crate::graph::LspStatus, said: &str, warn: bool, pal: Palette) -> StyledText {
-    let mut text = s.language.clone();
+fn status_line(
+    name: &str,
+    server: Option<&str>,
+    said: &str,
+    warn: bool,
+    pal: Palette,
+) -> StyledText {
+    let mut text = name.to_string();
     let mut lit = vec![(
         0..text.len(),
         HighlightStyle {
@@ -336,7 +397,7 @@ fn status_line(s: &crate::graph::LspStatus, said: &str, warn: bool, pal: Palette
             ..Default::default()
         },
     )];
-    if let Some(server) = &s.server {
+    if let Some(server) = server {
         let start = text.len();
         text.push_str(&format!(" ({server})"));
         lit.push((start..text.len(), HighlightStyle::color(pal.muted)));
@@ -351,7 +412,7 @@ fn status_line(s: &crate::graph::LspStatus, said: &str, warn: bool, pal: Palette
 }
 
 /// The command to install a missing server by hand.
-fn install_hint(s: &crate::graph::LspStatus) -> String {
+fn install_hint(s: &LspStatus) -> String {
     match &s.state {
         LspState::Missing { install, .. } => install.clone(),
         _ => "kopling lsp update".into(),

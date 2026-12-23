@@ -144,7 +144,7 @@ impl Model {
 }
 
 /// A small button, or `.button-primary` when `primary`.
-fn small(name: String, label: String, primary: bool, pal: Palette) -> Stateful<Div> {
+pub(super) fn small(name: String, label: String, primary: bool, pal: Palette) -> Stateful<Div> {
     spot(
         div()
             .id(SharedString::from(name.clone()))

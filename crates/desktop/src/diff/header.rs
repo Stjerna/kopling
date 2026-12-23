@@ -27,7 +27,7 @@ impl DiffPanel {
             }
             line
         });
-        let outside = self.outside.as_ref().map(|o| o.sub().to_string());
+        let outside = self.outside.file.as_ref().map(|o| o.sub().to_string());
         let no_grammar =
             file.language.is_none() && !file.binary && file.contract.is_none() && outside.is_none();
         let open_editor = self
@@ -85,7 +85,7 @@ impl DiffPanel {
                         el.child(sub("No grammar for this file type".into()))
                     }),
             )
-            .children(self.back.as_ref().map(|back| {
+            .children(self.jumps.back.as_ref().map(|back| {
                 spot(
                     div()
                         .id("back")

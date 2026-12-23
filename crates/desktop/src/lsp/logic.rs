@@ -15,7 +15,15 @@ pub fn describe(s: &LspStatus) -> String {
         LspState::Indexing => "still indexing. Refresh in a moment".into(),
         LspState::Missing { install, .. } => format!("not installed. Install with: {install}"),
         LspState::Failed { error } => format!("failed: {error}"),
+        LspState::Untrusted => "off".into(),
     }
+}
+
+/// Why the servers are off for a repo that holds change request
+/// `request`, like "PR #7".
+pub fn untrusted(request: Option<&str>) -> String {
+    let what = request.unwrap_or("a pull request");
+    format!("off. This is the code of {what}, and language servers can run it.")
 }
 
 /// How the pill looks.
@@ -60,8 +68,11 @@ impl Pill {
                 servers.push(name);
             }
         }
+        let off = statuses.iter().any(|s| s.state == LspState::Untrusted);
         let note = if all_ready {
             format!("Checked by {}", servers.join(", "))
+        } else if off {
+            "Language servers are off for a pull request. Click to turn them on".into()
         } else if ready.is_empty() {
             "Not checked by a language server".into()
         } else {
@@ -143,6 +154,14 @@ mod tests {
         assert_eq!(some.note(), "Some dependencies not checked");
         let none = Pill::of(false, None, &[missing]);
         assert_eq!(none.note(), "Not checked by a language server");
+        let off = Pill::of(false, None, &[status(None, LspState::Untrusted)]);
+        assert_eq!(
+            off,
+            Pill::Checked {
+                all_ready: false,
+                note: "Language servers are off for a pull request. Click to turn them on".into()
+            }
+        );
     }
 
     #[test]
@@ -165,6 +184,10 @@ mod tests {
         assert_eq!(
             describe(&status(None, LspState::Indexing)),
             "still indexing. Refresh in a moment"
+        );
+        assert_eq!(
+            untrusted(Some("PR #7")),
+            "off. This is the code of PR #7, and language servers can run it."
         );
         assert_eq!(step_text(Some(InstallStep::Npm)), "Installing with npm…");
         assert_eq!(step_text(None), "Starting…");

@@ -1215,3 +1215,6 @@ pub fn keys<E: InteractiveElement>(el: E, page: &Entity<Page>, cx: &App) -> E {
         }
     })
 }
+
+#[cfg(all(test, feature = "shot"))]
+mod tests;

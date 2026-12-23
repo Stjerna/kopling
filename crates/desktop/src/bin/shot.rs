@@ -177,7 +177,6 @@ impl Shot {
             position,
             modifiers,
             click_count: count,
-            ..Default::default()
         }))
     }
 

@@ -39,6 +39,8 @@ use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 mod graph;
 mod pick;
 mod search;
+#[cfg(all(test, feature = "shot"))]
+mod tests;
 mod worktrees;
 
 /// Where the drawer starts: below the top bar, so the range stays there

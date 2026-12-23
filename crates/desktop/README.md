@@ -11,7 +11,10 @@ No JS engine, no webview.
   port, `POST /api/session` for a token, sent as `x-canvas-token`.
 - **Lays out the canvas itself** with `crates/canvas`, which places the
   cards with `crates/layout`.
-- **Tests:** `cargo test --lib --locked` in this folder.
+- **Tests:** `cargo test --lib --locked --features shot` in this folder.
+  The `shot` feature adds the tests that draw the app in a window with no
+  screen, on a real server: build the main workspace first (`cargo build`),
+  or set `KOPLING`. See `src/testing.rs`.
 
 ## Run it
 

@@ -1,4 +1,4 @@
-//! Sessions: each tab or program that talks to the server gets its own
+//! Sessions: each program that talks to the server gets its own
 //! token from `POST /api/session`, and sends it with every request. They
 //! last until the server stops.
 
@@ -7,8 +7,7 @@ use std::sync::Mutex;
 
 use anyhow::{Result, bail};
 
-/// Sessions kept at most. The oldest goes first: a tab that still uses it
-/// just asks for a new one.
+/// Sessions kept at most. The oldest goes first.
 const MAX_SESSIONS: usize = 1000;
 
 #[derive(Default)]
@@ -30,12 +29,6 @@ impl Sessions {
         let tokens = self.0.lock().unwrap_or_else(|e| e.into_inner());
         tokens.iter().any(|t| t == token)
     }
-}
-
-/// The cookie that holds a tab's token. Browsers share cookies between
-/// every port on a host, so the name says which server it is for.
-pub(crate) fn cookie_name(port: u16) -> String {
-    format!("canvas-session-{port}")
 }
 
 fn new_token() -> Result<String> {

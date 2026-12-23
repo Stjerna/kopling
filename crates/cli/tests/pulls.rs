@@ -34,6 +34,10 @@ esac
 /// `url.<folder>.insteadOf`, given to git alone: kopling still sees
 /// github.com.
 fn serve(fixture: &Fixture) -> Server {
+    serve_with(fixture, &["--no-lsp"])
+}
+
+fn serve_with(fixture: &Fixture, args: &[&str]) -> Server {
     git(
         fixture.root(),
         &["remote", "add", "origin", "git@github.com:owner/repo.git"],
@@ -47,8 +51,8 @@ fn serve(fixture: &Fixture) -> Server {
     path.push(":/usr/bin:/bin");
     let remote = fixture.home.path().join("remote.git");
     let key = OsString::from(format!("url.{}.insteadOf", remote.display()));
-    fixture.serve_with_env(
-        &[],
+    fixture.serve_lsp(
+        args,
         &[
             ("PATH", &path),
             ("GIT_CONFIG_COUNT", "1".as_ref()),
@@ -207,4 +211,112 @@ fn checks_a_pull_request_out_in_a_worktree() {
     let body = serde_json::json!({ "path": fixture.root() }).to_string();
     assert_eq!(server.post("/api/host/worktrees/remove", &body).status, 409);
     assert!(fixture.root().exists());
+}
+
+/// A pull request's code comes from someone else, and a language server
+/// can run it: kopling starts a project's own `tsc`, and rust-analyzer
+/// runs build scripts. So none starts in its worktree until you say so.
+#[test]
+fn a_pull_requests_code_never_runs_until_you_turn_servers_on() {
+    let fixture = Fixture::with(&[("a.ts", "export const a = 1;\n")]);
+    let ran = fixture.home.path().join("ran");
+    git(fixture.root(), &["checkout", "-q", "-b", "fix"]);
+    write(fixture.root(), "a.ts", "export const a = 2;\n");
+    let tsc = "node_modules/.bin/tsc";
+    fs::create_dir_all(fixture.root().join("node_modules/.bin")).unwrap();
+    write(
+        fixture.root(),
+        tsc,
+        &format!("#!/bin/sh\ntouch '{}'\n", ran.display()),
+    );
+    fs::set_permissions(fixture.root().join(tsc), fs::Permissions::from_mode(0o755)).unwrap();
+    git(fixture.root(), &["add", "-A", "-f"]);
+    git(fixture.root(), &["commit", "-q", "-m", "its own tsc"]);
+    git(fixture.root(), &["checkout", "-q", "main"]);
+    git(
+        fixture.home.path(),
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            &fixture.root().to_string_lossy(),
+            "remote.git",
+        ],
+    );
+    let remote = fixture.home.path().join("remote.git");
+    git(
+        &remote,
+        &["update-ref", "refs/pull/7/head", "refs/heads/fix"],
+    );
+    git(fixture.root(), &["branch", "-D", "fix"]);
+
+    let server = serve_with(&fixture, &["--lsp-timeout", "5"]);
+    let path = format!("/api/host/worktree?{}", repo_query(fixture.root()));
+    let got = server.post(&path, r#"{"number":7}"#).json();
+    let folder = Path::new(got["path"].as_str().unwrap()).to_path_buf();
+    let graph = format!(
+        "/api/graph?{}&precise=true&kind=refs&from={}&to={}",
+        repo_query(&folder),
+        got["range"]["from"].as_str().unwrap(),
+        encode(got["range"]["to"].as_str().unwrap()),
+    );
+
+    let checked = server.get(&graph).json();
+    assert!(
+        !ran.exists(),
+        "the pull request's tsc ran: {}",
+        checked["lsp"]
+    );
+    assert_eq!(checked["lsp"][0]["state"], "untrusted");
+    // The CLI doesn't run it either, nor the MCP tool, which does the same.
+    let from = got["range"]["from"].as_str().unwrap();
+    let to = got["range"]["to"].as_str().unwrap();
+    let root = folder.to_string_lossy();
+    let out = fixture.run(&["findings", "--repo", &root, "--from", from, "--to", to]);
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        said.contains("is off in a pull request's worktree"),
+        "{said}"
+    );
+    assert!(!ran.exists());
+
+    // Turned on, it is asked like any project's own.
+    let trust = format!("/api/lsp/trust?{}", repo_query(&folder));
+    assert_eq!(server.post(&trust, "{}").status, 200);
+    let checked = server.get(&graph).json();
+    assert!(ran.exists());
+    assert_ne!(checked["lsp"][0]["state"], "untrusted");
+
+    // The same commits again: still on.
+    server.post(&path, r#"{"number":7}"#).json();
+    let checked = server.get(&graph).json();
+    assert_ne!(checked["lsp"][0]["state"], "untrusted");
+
+    // Newer ones are new code: off until you say so again.
+    let more = fixture.home.path().join("more");
+    let from = remote.to_string_lossy();
+    git(
+        fixture.home.path(),
+        &["clone", "-q", "-b", "fix", &from, "more"],
+    );
+    write(&more, "a.ts", "export const a = 3;\n");
+    git(&more, &["commit", "-q", "-a", "-m", "more"]);
+    git(&more, &["push", "-q", "origin", "HEAD:refs/pull/7/head"]);
+    fs::remove_file(&ran).unwrap();
+    server.post(&path, r#"{"number":7}"#).json();
+    let text = fs::read_to_string(folder.join("a.ts")).unwrap();
+    assert_eq!(text, "export const a = 3;\n", "on its newest commit");
+    let checked = server.get(&graph).json();
+    assert_eq!(checked["lsp"][0]["state"], "untrusted");
+    assert!(!ran.exists());
+
+    // Removed and opened again, it is a new folder: off too.
+    assert_eq!(server.post(&trust, "{}").status, 200);
+    let remove = serde_json::json!({ "path": folder }).to_string();
+    let removed = server.post("/api/host/worktrees/remove", &remove);
+    assert_eq!(removed.status, 200, "{}", removed.body);
+    server.post(&path, r#"{"number":7}"#).json();
+    let checked = server.get(&graph).json();
+    assert_eq!(checked["lsp"][0]["state"], "untrusted");
+    assert!(!ran.exists());
 }

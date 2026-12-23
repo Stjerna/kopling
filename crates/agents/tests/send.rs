@@ -242,7 +242,9 @@ fn tmux_pastes_then_presses_enter_whatever_the_agent_does() {
     let started = std::process::Command::new(&real.tmux)
         .args(["new-session", "-d", "-x", "80", "-y", "20", "-c"])
         .arg(f.dir.path())
-        .arg(&claude)
+        // tmux runs this through $SHELL. `exec`, as the app does: else
+        // fish stays the pane's program, and claude never shows there.
+        .arg(format!("exec {}", claude.display()))
         .status()
         .unwrap();
     assert!(started.success());

@@ -1,8 +1,15 @@
 //! Keeps a release build up to date.
 //!
 //! Once a day, a background thread asks GitHub for the latest release. If
-//! it is newer, it downloads it, checks it against SHA256SUMS, and swaps
-//! it in for the binary that is running. The new version starts next time.
+//! it is newer, it downloads it, checks that kopling's own key signed it,
+//! and swaps it in for the binary that is running. The new version starts
+//! next time.
+//!
+//! The signature is over SHA256SUMS, which has the archive's checksum. The
+//! checksum alone says only that the download is whole: whoever can
+//! publish a release writes that file too. The key to sign with is not on
+//! GitHub. See docs/releasing.md.
+//!
 //! When the release has the desktop app, it swaps that in too, next to
 //! `kopling`, even if it wasn't there before. On macOS that's
 //! `Kopling.app` as well, in `~/Applications`: see [`crate::bundle`].
@@ -23,9 +30,35 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use kopling_fetch::{check_sha256, download, find_in_archive, read_from_archive, unpack};
+use minisign_verify::{PublicKey, Signature};
 
 const REPO: Option<&str> = option_env!("KOPLING_UPDATE_REPO");
 const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The public keys a release may be signed with, one a line. More than one
+/// while an old key makes way for a new one.
+const KEYS: &str = include_str!("../release-keys.pub");
+
+// A build that updates itself but knows no key could never update again.
+const _: () = assert!(
+    REPO.is_none() || has_key(KEYS),
+    "crates/cli/release-keys.pub has no key: run scripts/release/new-key.sh"
+);
+
+/// Whether a line of `text` holds a key, and not a `#` comment.
+const fn has_key(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    let mut starts = true;
+    while at < bytes.len() {
+        if starts && bytes[at] != b'#' && bytes[at] != b'\n' {
+            return true;
+        }
+        starts = bytes[at] == b'\n';
+        at += 1;
+    }
+    false
+}
 
 /// Starts the check in the background, if it is due.
 pub fn spawn() {
@@ -111,6 +144,10 @@ fn update(repo: &str, stamp: Option<&Path>) -> Result<Option<String>> {
     let base = format!("https://github.com/{repo}/releases/download/{latest}");
     let archive = download(&agent, &format!("{base}/{file}"))?;
     let sums = String::from_utf8(download(&agent, &format!("{base}/SHA256SUMS"))?)?;
+    let signature = download(&agent, &format!("{base}/SHA256SUMS.minisig"))
+        .with_context(|| format!("{latest} has no signature, so it was not installed"))?;
+    check_signature(KEYS, &sums, &String::from_utf8(signature)?, &latest)
+        .with_context(|| format!("{latest} was not installed"))?;
     let expected = sums
         .lines()
         .filter_map(|line| line.split_once(char::is_whitespace))
@@ -123,6 +160,27 @@ fn update(repo: &str, stamp: Option<&Path>) -> Result<Option<String>> {
     let apps = crate::bundle::applications().filter(|_| cfg!(target_os = "macos"));
     install(&archive, &file, &exe, apps.as_deref())?;
     Ok(Some(latest))
+}
+
+/// Fails unless one of `keys` made `signature` over `sums`, for the
+/// release `tag`. The tag is in the signed comment: without it, an old
+/// release could be put up again as a new one.
+fn check_signature(keys: &str, sums: &str, signature: &str, tag: &str) -> Result<()> {
+    let signature = Signature::decode(signature).context("its signature can't be read")?;
+    let ours = keys
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| PublicKey::from_base64(line).ok())
+        .any(|key| key.verify(sums.as_bytes(), &signature, false).is_ok());
+    if !ours {
+        bail!("it is not signed with kopling's key");
+    }
+    let signed = signature.trusted_comment();
+    if signed != format!("kopling {tag}") {
+        bail!("its signature is for \"{signed}\"");
+    }
+    Ok(())
 }
 
 fn latest_tag(agent: &ureq::Agent, repo: &str) -> Result<String> {
@@ -241,7 +299,7 @@ fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{install, newer, replace_bundle};
+    use super::{check_signature, has_key, install, newer, replace_bundle};
     use std::os::unix::fs::PermissionsExt;
 
     /// A tar.gz of `files`, as the release workflow packs them.
@@ -258,6 +316,69 @@ mod tests {
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         std::io::Write::write_all(&mut gz, &tar).unwrap();
         gz.finish().unwrap()
+    }
+
+    // Two keys made for these tests, and what each signed over SUMS with
+    // `minisign -S -t "kopling v9.9.9"`. Their secret halves are gone.
+    const SUMS: &str = "aaaa  kopling-x.tar.gz\n";
+    const KEY: &str = "RWT/M79+C6LD1Kz/RkWqwMWYd4o6uwhddT9CvF2dVBFJidnG1MhZh3j1";
+    const SIGNED: &str = "untrusted comment: signature from minisign secret key
+RUT/M79+C6LD1KhbHp6+xwfRp3WqU91cym66q7dMs5wT8ngLJlZ6227jKlaGVMHZ4rxjfgHgR0ggtVN8U5SOQAs6J8Ym9Pg8+Ao=
+trusted comment: kopling v9.9.9
+ZR3uK5zidowy0o0NqjSDeC9ycCRc4ktgXCaNA6CrOrgeR5T2emRIneNGVTRFNRPuSgPS9RsiDBrup8da2ViNAg==
+";
+    const OTHER_KEY: &str = "RWTOL7KKuLFvDhXiQw3MlBpEc0ZOVW5JKjN9P6KZ6zSgsctlCxbB3Huu";
+    const SIGNED_BY_OTHER: &str = "untrusted comment: signature from minisign secret key
+RUTOL7KKuLFvDls4DSw17oD/8qdgS4b/me3Dg5Iy9WgkHAYhbpfnbbgLskX/Fm5EUXGIspfvvDlySq0rzWpeQZSSROQqjef1FgE=
+trusted comment: kopling v9.9.9
+2z6uTPVO+mEU0BYEEBM0Kjs9+qxV1PZXABrKVzHpCcp7okyPOiI5G1rs6nzQVWHvvh69nwVN26ArMbhYh+IPCw==
+";
+
+    #[test]
+    fn takes_a_release_signed_with_a_key_it_knows() {
+        let one = format!("# kopling's key\n{KEY}\n");
+        check_signature(&one, SUMS, SIGNED, "v9.9.9").unwrap();
+        // While an old key makes way for a new one, either will do.
+        let both = format!("# old\n{KEY}\n\n# new\n{OTHER_KEY}\n");
+        check_signature(&both, SUMS, SIGNED, "v9.9.9").unwrap();
+        check_signature(&both, SUMS, SIGNED_BY_OTHER, "v9.9.9").unwrap();
+    }
+
+    #[test]
+    fn refuses_a_release_that_isnt_signed_right() {
+        let refused = |sums: &str, signature: &str, tag: &str| {
+            let keys = format!("# kopling's key\n{KEY}\n");
+            let e = check_signature(&keys, sums, signature, tag).unwrap_err();
+            format!("{e:#}")
+        };
+        let not_ours = "it is not signed with kopling's key";
+        // Another checksum, another key, no keys at all.
+        assert_eq!(
+            refused("bbbb  kopling-x.tar.gz\n", SIGNED, "v9.9.9"),
+            not_ours
+        );
+        assert_eq!(refused(SUMS, SIGNED_BY_OTHER, "v9.9.9"), not_ours);
+        assert!(check_signature("# none yet\n", SUMS, SIGNED, "v9.9.9").is_err());
+        // An old release, put up again under a new tag.
+        assert_eq!(
+            refused(SUMS, SIGNED, "v10.0.0"),
+            "its signature is for \"kopling v9.9.9\""
+        );
+        // The signed comment itself, changed to fit.
+        let changed = SIGNED.replace("kopling v9.9.9", "kopling v10.0.0");
+        assert_eq!(refused(SUMS, &changed, "v10.0.0"), not_ours);
+        for broken in ["", "Not Found", "untrusted comment: x\nRUT/\n"] {
+            let e = refused(SUMS, broken, "v9.9.9");
+            assert!(e.starts_with("its signature can't be read"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_comment_is_not_a_key() {
+        assert!(!has_key(""));
+        assert!(!has_key("# a note\n\n# another\n"));
+        assert!(has_key("# a note\nRWT\n"));
+        assert!(has_key("RWT"));
     }
 
     #[test]
