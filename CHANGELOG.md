@@ -4,6 +4,13 @@ Each release lists what was added, changed or removed. The release
 script copies the section for the tag into the release notes, and
 stops if there is none.
 
+## v0.58.0
+
+### Changed
+
+- The tour also shows side by side in the Standard view, and how to find
+  text in a file.
+
 ## v0.57.0
 
 ### Added

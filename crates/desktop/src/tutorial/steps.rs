@@ -97,7 +97,7 @@ fn step(target: Target, title: &'static str, text: &str, setup: Setup) -> Step {
     }
 }
 
-/// The key that goes with a click to follow a name.
+/// The key that goes with a click to follow a name, and with F to find.
 const FOLLOW_KEY: &str = if cfg!(target_os = "macos") {
     "⌘"
 } else {
@@ -218,7 +218,7 @@ pub fn part1() -> Vec<Step> {
         step(
             T::Spot("standard"),
             "Standard or Canvas",
-            "Standard shows every file's changes on one long page, with the files in a tree. Canvas shows them as cards with their links. V switches.",
+            "Standard shows every file's changes on one long page, with the files in a tree. Canvas shows them as cards with their links. V switches. In Standard, B puts old and new code side by side.",
             S::Canvas,
         ),
         step(
@@ -230,7 +230,9 @@ pub fn part1() -> Vec<Step> {
         step(
             T::Spot("menu"),
             "Find a file",
-            "Press / and type part of a name, like scl for scale.ts. Enter opens it. It's in the ☰ menu too.",
+            &format!(
+                "Press / and type part of a name, like scl for scale.ts. Enter opens it. It's in the ☰ menu too. To find text in the open file, press {FOLLOW_KEY}+F."
+            ),
             S::Canvas,
         ),
         step(
