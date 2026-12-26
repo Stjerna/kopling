@@ -12,6 +12,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use kopling_canvas::{Direction, Grouping};
 
 use super::logic::{self, Filters, Focus, NO_SYMBOLS};
 use super::{Outcome, USER_STEPS};
@@ -206,6 +207,8 @@ enum Row {
     Note(SharedString),
     /// Always, On focus, Off: which lines show their names.
     LineNames(crate::link_names::Shown),
+    /// Left to right, or top to bottom.
+    Direction(Direction),
     /// Room after a section.
     Gap,
 }
@@ -284,6 +287,18 @@ fn rows(m: &Model) -> Vec<Row> {
         Some("Which lines show the names one file uses from another."),
     ));
     rows.push(Row::LineNames(m.line_names));
+    rows.push(Row::Gap);
+
+    rows.push(Row::Heading(
+        "Direction",
+        None,
+        Some("Which way dependencies run in Flow and Folders."),
+    ));
+    if m.options.grouping == Grouping::Diff {
+        rows.push(Row::Note("Diff always runs left to right.".into()));
+    } else {
+        rows.push(Row::Direction(m.direction));
+    }
     rows.push(Row::Gap);
 
     rows.push(Row::Heading(
@@ -922,6 +937,25 @@ fn row(model: &Entity<Model>, row: &Row, mono: &SharedString, pal: Palette) -> A
                     {
                         let model = model.clone();
                         move |i, cx| model.update(cx, |m, cx| m.set_line_names(Shown::ALL[i], cx))
+                    },
+                ))
+                .into_any_element()
+        }
+        Row::Direction(direction) => {
+            const ALL: [Direction; 2] = [Direction::Right, Direction::Down];
+            section()
+                .child(pill(
+                    "direction",
+                    vec!["Left to right".into(), "Top to bottom".into()],
+                    &[
+                        "A file sits to the left of the files it uses",
+                        "A file sits above the files it uses",
+                    ],
+                    ALL.iter().position(|d| d == direction).unwrap_or(0),
+                    pal,
+                    {
+                        let model = model.clone();
+                        move |i, cx| model.update(cx, |m, cx| m.set_direction(ALL[i], cx))
                     },
                 ))
                 .into_any_element()

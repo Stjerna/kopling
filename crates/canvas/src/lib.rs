@@ -17,6 +17,7 @@ use std::collections::{BTreeSet, HashMap};
 use kopling_layout::{Graph, Padding, Spacing};
 use serde::{Deserialize, Serialize};
 
+pub use kopling_layout::Direction;
 pub use links::{Link, file_id, symbol_id};
 pub use types::*;
 pub use view::{Options, View, build_view};
@@ -95,6 +96,9 @@ pub struct Input {
     /// it.
     #[serde(default)]
     pub wide: Vec<String>,
+    /// Which way links run. Diff always runs left to right.
+    #[serde(default)]
+    pub direction: Direction,
 }
 
 /// The canvas, laid out.
@@ -279,8 +283,10 @@ fn batch_edges(edges: &[Edge], closed: &HashMap<&str, &SameEdit>) -> Vec<Edge> {
 /// Groups files by folder, nested from the repo root down,
 /// or not at all in Flow, and puts each repo in a box when there are several. Lays them out
 /// left to right along the links, so a file sits to the left of the
-/// files whose names it uses. Opened files hold their changed functions,
-/// which the links attach to.
+/// files whose names it uses, or above them when links run down. Opened
+/// files hold their changed functions, which the links attach to. When
+/// links run down they attach to the file instead: its functions are a
+/// list, and the ones above and below would be in the way.
 pub fn lay_out(input: &Input) -> Canvas {
     // In Diff, cards show their code, not their functions.
     let opened: BTreeSet<String> = if input.grouping == Grouping::Diff {
@@ -290,12 +296,17 @@ pub fn lay_out(input: &Input) -> Canvas {
     };
     let closed = closed_batches(input);
     let one_way = input.grouping == Grouping::Diff;
-    let mut links = links::links(
-        &input.files,
-        &batch_edges(&input.edges, &closed),
-        &opened,
-        one_way,
-    );
+    let down = input.direction == Direction::Down && !one_way;
+    let edges = batch_edges(&input.edges, &closed);
+    let none = BTreeSet::new();
+    let ends = if down { &none } else { &opened };
+    let mut links = links::links(&input.files, &edges, ends, one_way);
+    // The calls inside each opened file, which run left to right in it.
+    let calls = if down {
+        links::links(&input.files, &[], &opened, one_way)
+    } else {
+        Vec::new()
+    };
     // A closed group's links end at its card, not at a file.
     for link in &mut links {
         for end in [&mut link.source, &mut link.target] {
@@ -311,6 +322,7 @@ pub fn lay_out(input: &Input) -> Canvas {
     let present: BTreeSet<&str> = input.files.iter().map(File::path).collect();
     let linked: BTreeSet<(&str, &str)> = links
         .iter()
+        .chain(&calls)
         .map(|l| (l.from.as_str(), l.to.as_str()))
         .collect();
     let pairs: Vec<(&str, &str)> = input
@@ -328,7 +340,13 @@ pub fn lay_out(input: &Input) -> Canvas {
         .flat_map(|&(a, b)| [a, b])
         .collect();
     let tree = Tree::new(input, &opened, &joined, &closed);
-    let boxes = tree.top();
+    let mut boxes = tree.top();
+    let mut insides = Vec::new();
+    if down {
+        for b in &mut boxes {
+            lay_out_inside(b, &calls, &mut insides);
+        }
+    }
     let pairs = pairs.iter().map(|&(file, tests)| kopling_layout::Edge {
         id: format!("pair:{file}"),
         source: file_id(file),
@@ -349,35 +367,55 @@ pub fn lay_out(input: &Input) -> Canvas {
         .collect();
 
     let graph = Graph {
-        children: boxes.iter().map(Boxed::layout_node).collect(),
+        children: boxes.iter().map(|b| b.layout_node(down)).collect(),
         edges,
         spacing: SPACING,
+        direction: if down {
+            Direction::Down
+        } else {
+            Direction::Right
+        },
     };
     let laid = kopling_layout::layout(&graph);
-    let at: HashMap<&str, &kopling_layout::Placed> =
-        laid.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    let at: HashMap<&str, &kopling_layout::Placed> = laid
+        .nodes
+        .iter()
+        .chain(insides.iter().flat_map(|i| &i.laid.nodes))
+        .map(|n| (n.id.as_str(), n))
+        .collect();
     let mut nodes = Vec::new();
     let mut absolute = HashMap::new();
     for b in &boxes {
         emit(&at, b, Parent::default(), &mut nodes, &mut absolute);
     }
+    let origin = Point::default();
+    let inner = insides.iter().flat_map(|i| {
+        let card = absolute.get(&i.card).copied().unwrap_or_default();
+        i.laid.lines.iter().map(move |l| (l, &i.edges, card))
+    });
     let routes = laid
         .lines
-        .into_iter()
-        .filter_map(|line| {
-            let edge = graph.edges.iter().find(|e| e.id == line.id)?;
+        .iter()
+        .map(|l| (l, &graph.edges, origin))
+        .chain(inner)
+        .filter_map(|(line, edges, origin)| {
+            let edge = edges.iter().find(|e| e.id == line.id)?;
             Some(Route {
                 from: *absolute.get(&edge.source)?,
                 to: *absolute.get(&edge.target)?,
                 points: line
                     .points
                     .iter()
-                    .map(|p| Point { x: p.x, y: p.y })
+                    .map(|p| Point {
+                        x: origin.x + p.x,
+                        y: origin.y + p.y,
+                    })
                     .collect(),
-                id: line.id,
+                id: line.id.clone(),
             })
         })
         .collect();
+    links.extend(calls);
     Canvas {
         nodes,
         links,
@@ -386,13 +424,63 @@ pub fn lay_out(input: &Input) -> Canvas {
 }
 
 impl Boxed<'_> {
-    /// The node to lay out, with its children.
-    fn layout_node(&self) -> kopling_layout::Node {
+    /// The node to lay out, with its children. When links run `down`, a
+    /// card is laid out already, by [`lay_out_inside`].
+    fn layout_node(&self, down: bool) -> kopling_layout::Node {
+        let whole = down && matches!(self.what, What::Card(..));
+        let children = if whole { &[][..] } else { &self.children };
         kopling_layout::Node {
-            children: self.children.iter().map(Boxed::layout_node).collect(),
+            children: children.iter().map(|b| b.layout_node(down)).collect(),
             ..self.node.clone()
         }
     }
+}
+
+/// An opened file's functions, laid out on their own.
+struct Inside {
+    /// The file's card.
+    card: String,
+    edges: Vec<kopling_layout::Edge>,
+    /// From the card's top left.
+    laid: kopling_layout::Layout,
+}
+
+/// Lays out the functions of each opened file in `b`, left to right along
+/// its `calls` as always, and sizes its card to hold them.
+fn lay_out_inside(b: &mut Boxed, calls: &[Link], out: &mut Vec<Inside>) {
+    let What::Card(item, _) = b.what else {
+        for child in &mut b.children {
+            lay_out_inside(child, calls, out);
+        }
+        return;
+    };
+    if b.children.is_empty() {
+        return;
+    }
+    let edges: Vec<kopling_layout::Edge> = calls
+        .iter()
+        .filter(|l| l.from == item.path())
+        .map(|l| kopling_layout::Edge {
+            id: l.id.clone(),
+            source: l.source.clone(),
+            target: l.target.clone(),
+            hidden: false,
+        })
+        .collect();
+    let mut laid = kopling_layout::layout(&Graph {
+        children: vec![b.layout_node(false)],
+        edges: edges.clone(),
+        spacing: SPACING,
+        direction: Direction::Right,
+    });
+    // The card itself comes first.
+    let card = laid.nodes.remove(0);
+    (b.node.width, b.node.height) = (card.width, card.height);
+    out.push(Inside {
+        card: card.id,
+        edges,
+        laid,
+    });
 }
 
 /// Builds the tree of boxes to lay out.

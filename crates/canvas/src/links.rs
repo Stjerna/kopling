@@ -34,6 +34,19 @@ pub struct Link {
     pub two_way: bool,
 }
 
+impl Link {
+    /// Whether it uses or is used by the changed function `name` of the
+    /// file at `path`, on lines `start` to `end`.
+    pub fn touches(&self, path: &str, name: &str, start: u32, end: u32) -> bool {
+        let defined = self.to == path || (self.two_way && self.from == path);
+        // A two-way link's lines may be in either file.
+        let calls = self.from == path && !self.two_way;
+        self.uses.iter().any(|u| {
+            defined && u.name == name || calls && u.lines.iter().any(|l| (start..=end).contains(l))
+        })
+    }
+}
+
 /// True when the diff added a `name` symbol to `file`.
 fn added_in(file: Option<&File>, name: &str) -> bool {
     file.is_some_and(|f| {

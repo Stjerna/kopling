@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::SharedString;
-use kopling_canvas::{Canvas, Grouping, Link, NodeKind, View};
+use kopling_canvas::{Canvas, Direction, Grouping, Link, NodeKind, View};
 
 use crate::cards::face::{Face, Sources};
 use crate::diff_view::rows::{self, RowLine, Rows};
@@ -91,6 +91,8 @@ pub struct World {
     pub bounds: Rect,
     /// What the boxes stand for. A new grouping fits the view again.
     pub grouping: Grouping,
+    /// Which way the links run. A new one fits the view again too.
+    pub direction: Direction,
     /// A card was moved by hand: it shows where it was dropped at once,
     /// with no glide.
     pub still: bool,
@@ -98,6 +100,16 @@ pub struct World {
     pub code: Rows,
     /// In Diff, the lines from row to row, in place of `links`' own.
     pub row_lines: Vec<RowLine>,
+}
+
+/// Which way `link` runs on a canvas whose links run `direction`. One
+/// between an opened file's functions always runs left to right.
+pub fn way(direction: Direction, link: &Link) -> Direction {
+    if link.source.starts_with("sym:") {
+        Direction::Right
+    } else {
+        direction
+    }
 }
 
 /// Lays a view out, with the files in `opened` showing their changed
@@ -119,6 +131,7 @@ pub fn lay_out(
     findings: bool,
     unchanged: bool,
     notes: &HashMap<String, Vec<LineNote>>,
+    direction: Direction,
 ) -> World {
     let started = Instant::now();
     let mut input = view.input(opened.to_vec(), expanded.to_vec());
@@ -128,6 +141,11 @@ pub fn lay_out(
         .map(|(p, r)| (p.clone(), r.len() as u32))
         .collect();
     input.wide = wide.to_vec();
+    // Diff's lines run from row to row, so by the cards' sides.
+    input.direction = match view.grouping {
+        Grouping::Diff => Direction::Right,
+        _ => direction,
+    };
     let canvas = kopling_canvas::lay_out(&input);
     kopling_log::debug!(
         "{} files, {} nodes, {} links, laid out in {:.1} ms",
@@ -137,6 +155,7 @@ pub fn lay_out(
         started.elapsed().as_secs_f64() * 1000.0
     );
     let mut world = world(view, graphs, canvas);
+    world.direction = input.direction;
     if !unchanged {
         changed_only(&mut world.links);
     }
@@ -249,6 +268,7 @@ fn world(view: &View, graphs: &[Option<Arc<Graph>>], canvas: Canvas) -> World {
         routes,
         bounds,
         grouping: view.grouping,
+        direction: Direction::Right,
         still: false,
         code: Rows::new(),
         row_lines: Vec::new(),

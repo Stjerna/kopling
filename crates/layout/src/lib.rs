@@ -14,6 +14,9 @@
 //!
 //! Then [`routes`] draws a line for each link, through the room the
 //! layout left for it.
+//!
+//! All of it works left to right. To run [`Direction::Down`], [`turn`]
+//! swaps x and y before and after.
 
 mod cycles;
 mod layered;
@@ -23,10 +26,22 @@ mod nest;
 mod order;
 mod place;
 mod routes;
+mod turn;
 
 use serde::{Deserialize, Serialize};
 
 pub use lines::{Point, Rect, Taken, crosses, route_line};
+
+/// Which way the links run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    /// Left to right.
+    #[default]
+    Right,
+    /// Top to bottom.
+    Down,
+}
 
 /// What to lay out: cards and boxes, and the links between them.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -37,6 +52,8 @@ pub struct Graph {
     pub edges: Vec<Edge>,
     #[serde(default)]
     pub spacing: Spacing,
+    #[serde(default)]
+    pub direction: Direction,
 }
 
 /// A card, or a box when it has children. A node with a size of its own
@@ -84,9 +101,9 @@ pub struct Edge {
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Spacing {
-    /// Between columns, with room for a link's curve and label.
+    /// Between columns, or rows when links run down, with room for a link's curve and label.
     pub between_layers: f64,
-    /// Between cards in a column.
+    /// Between cards in a column, or in a row when links run down.
     pub node_node: f64,
 }
 
@@ -111,7 +128,7 @@ pub struct Placed {
 }
 
 /// A link's line, from the right side of its source to the left side of
-/// its target. Points are from the top left of the canvas.
+/// its target, or from the bottom to the top when links run down. Points are from the top left of the canvas.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Line {
     pub id: String,
@@ -128,9 +145,15 @@ pub struct Layout {
     pub height: f64,
 }
 
+/// How wide a box aims to be for its height: a screen's shape.
+const ASPECT: f64 = 16.0 / 9.0;
+
 /// Lays out `graph`.
 pub fn layout(graph: &Graph) -> Layout {
-    nest::layout(graph)
+    match graph.direction {
+        Direction::Right => nest::layout(graph, ASPECT),
+        Direction::Down => turn::layout(nest::layout(&turn::graph(graph), 1.0 / ASPECT)),
+    }
 }
 
 #[cfg(test)]

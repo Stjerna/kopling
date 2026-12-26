@@ -18,6 +18,8 @@ pub(crate) struct Problem {
     /// And go out by, through its right side.
     pub east: Vec<Vec<Port>>,
     pub spacing: Spacing,
+    /// How wide the box aims to be for its height.
+    pub aspect: f64,
 }
 
 /// A link between two nodes in the box.
@@ -91,9 +93,6 @@ pub(crate) struct Group {
     pub left: f64,
     pub right: f64,
 }
-
-/// How wide a box aims to be for its height: a screen's shape.
-const ASPECT: f64 = 16.0 / 9.0;
 
 /// How much more a box may have to shrink to fit a screen, to stack its
 /// groups rather than put them side by side.
@@ -195,7 +194,7 @@ pub(crate) fn lay_out(p: &Problem) -> Laid {
         .collect();
     let sizes: Vec<(f64, f64)> = laid.iter().map(|l| l.size).collect();
     let gap = p.spacing.node_node;
-    let (at, rows) = pack(&sizes, &ins, &outs, gap);
+    let (at, rows) = pack(&sizes, &ins, &outs, gap, p.aspect);
     let width = at
         .iter()
         .zip(&sizes)
@@ -272,8 +271,8 @@ type Packed = (Vec<(f64, f64)>, Vec<(bool, bool)>);
 /// The groups packed in rows, in their order. A group with links in from the box's
 /// left starts a row, and one with links out to its right ends one, so
 /// those lines run clear. Of the widths a row can have, it takes the one
-/// that best fits the box to a screen's shape.
-fn pack(sizes: &[(f64, f64)], ins: &[bool], outs: &[bool], gap: f64) -> Packed {
+/// that best fits the box to `aspect`, a screen's shape.
+fn pack(sizes: &[(f64, f64)], ins: &[bool], outs: &[bool], gap: f64, aspect: f64) -> Packed {
     let shelve = |most: f64| {
         let mut at = Vec::with_capacity(sizes.len());
         let mut ends: Vec<(bool, bool)> = Vec::with_capacity(sizes.len());
@@ -323,7 +322,7 @@ fn pack(sizes: &[(f64, f64)], ins: &[bool], outs: &[bool], gap: f64) -> Packed {
             .map(|(a, s)| a.1 + s.1)
             .fold(0.0, f64::max);
         // How far it has to shrink to fit a screen, then how much room.
-        ((width / ASPECT).max(height), width * height)
+        ((width / aspect).max(height), width * height)
     };
     // Stacked reads better than side by side, and stays put when a box
     // grows a little, so the narrowest that shrinks nearly as little wins.

@@ -348,6 +348,7 @@ fn the_other_switches_are_kept_too() {
         outside: Some(true),
         unchanged_links: Some(true),
         line_names: Some("all".into()),
+        direction: Some(kopling_canvas::Direction::Down),
         ..view::SavedView::default()
     };
     win.act(|cx| crate::saved_view::save_flag(&server, change, cx));
@@ -360,6 +361,7 @@ fn the_other_switches_are_kept_too() {
             && saved.outside == Some(true)
             && saved.unchanged_links == Some(true)
             && saved.line_names.as_deref() == Some("all")
+            && saved.direction == Some(kopling_canvas::Direction::Down)
     });
 }
 

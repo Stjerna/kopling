@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use kopling_canvas::{Grouping, NodeKind};
+use kopling_canvas::{Direction, Grouping, NodeKind};
 
 use crate::cards::face::Face;
 use crate::cards::{self, Fonts, Look, Place, Sink};
@@ -33,7 +33,7 @@ use crate::repo::model::Model;
 use crate::reveal::{self, PanGlide, ViewGlide};
 use crate::right_click;
 use crate::theme::Palette;
-use crate::world::{BOX_TITLE, Drawn, Rect, World};
+use crate::world::{BOX_TITLE, Drawn, Rect, World, way};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
 
 mod hit;
@@ -376,14 +376,17 @@ impl CanvasView {
             self.glide = None;
         } else if let Some(old) = &self.world {
             let from = old.nodes.iter().map(|n| (n.id.clone(), n.at)).collect();
-            // A new grouping fits the view again, gliding there with the
+            // A new grouping or direction fits the view again, gliding there with the
             // cards.
             // So does a world with no card where the view is, as after a
             // live load that took every card away from it.
             let view = new
                 .as_ref()
                 .filter(|new| {
-                    (new.grouping != old.grouping || refits != self.refits || !self.shows_any(new))
+                    (new.grouping != old.grouping
+                        || new.direction != old.direction
+                        || refits != self.refits
+                        || !self.shows_any(new))
                         && !self.fit
                 })
                 .and_then(|new| self.fit_for(new))

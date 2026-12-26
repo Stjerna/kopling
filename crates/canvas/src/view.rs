@@ -272,6 +272,7 @@ impl View {
             expanded,
             rows: Vec::new(),
             wide: Vec::new(),
+            direction: Default::default(),
         }
     }
 }

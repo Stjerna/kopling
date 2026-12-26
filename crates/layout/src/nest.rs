@@ -84,7 +84,7 @@ struct Local {
 /// by key: in from the left, and out to the right.
 type Aims = (Vec<BTreeMap<usize, f64>>, Vec<BTreeMap<usize, f64>>);
 
-pub(crate) fn layout(graph: &Graph) -> Layout {
+pub(crate) fn layout(graph: &Graph, aspect: f64) -> Layout {
     let tree = Tree::new(graph);
     let root = tree.root();
     let index: HashMap<&str, usize> = tree
@@ -154,7 +154,7 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
 
     // Once without knowing what's around each box, then again with
     // each box's links ordered by where they lead outside it.
-    let first = place(graph, &tree, &slot, &local, None);
+    let first = place(graph, aspect, &tree, &slot, &local, None);
     let rects = absolute(&tree, &first.at, &first.size);
     let centre = |n: usize| rects[n].y + rects[n].height / 2.0;
     let mut aims: Vec<Aims> = tree
@@ -196,7 +196,7 @@ pub(crate) fn layout(graph: &Graph) -> Layout {
         at,
         size,
         boxes: laid,
-    } = place(graph, &tree, &slot, &local, Some(&aims));
+    } = place(graph, aspect, &tree, &slot, &local, Some(&aims));
 
     let lines = draw(graph, &tree, &index, &slot, &at, &size, laid);
     Layout {
@@ -235,6 +235,7 @@ struct Placement {
 /// lead outside it.
 fn place(
     graph: &Graph,
+    aspect: f64,
     tree: &Tree,
     slot: &[usize],
     local: &[Local],
@@ -300,6 +301,7 @@ fn place(
             west: ports(&local.west, aims.map(|a| &a[b].0), false),
             east: ports(&local.east, aims.map(|a| &a[b].1), true),
             spacing,
+            aspect,
         };
         let box_laid = layered::lay_out(&problem);
         let (w, h) = box_laid.size;

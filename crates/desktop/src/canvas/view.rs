@@ -409,6 +409,15 @@ impl CanvasView {
         self.key_pan = None;
         self.hover = None;
         self.stop_view_glide();
+        // Told of every scroll of pixels, also those with a key held, so it
+        // never misses the end of a gesture.
+        let trackpad = match e.delta {
+            ScrollDelta::Pixels(d) => {
+                let moved = d.x != px(0.0) || d.y != px(0.0);
+                self.wheel.trackpad(e.touch_phase, moved, Instant::now())
+            }
+            ScrollDelta::Lines(_) => false,
+        };
         match e.delta {
             // Ctrl and the wheel on a Mac scroll up and down, as in a page;
             // ⌘ and the wheel still zoom.
@@ -422,9 +431,7 @@ impl CanvasView {
                 self.zoom_at((d.y.as_f32() / 200.0).exp(), e.position)
             }
             // A smooth mouse wheel on a Mac sends pixels too: it zooms.
-            ScrollDelta::Pixels(d)
-                if crate::keys::MAC && !self.wheel.trackpad(e.touch_phase, Instant::now()) =>
-            {
+            ScrollDelta::Pixels(d) if crate::keys::MAC && !trackpad => {
                 self.zoom_at((d.y.as_f32() / 200.0).exp(), e.position)
             }
             // A trackpad pans.

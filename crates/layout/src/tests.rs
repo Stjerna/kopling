@@ -38,6 +38,7 @@ fn graph(children: Vec<Node>, edges: Vec<Edge>) -> Graph {
         children,
         edges,
         spacing: Spacing::default(),
+        direction: Direction::Right,
     }
 }
 
@@ -476,4 +477,43 @@ fn lines_to_different_cards_dont_run_together() {
             .unwrap_or_else(|| panic!("{id} doesn't pass t: {points:?}"))
     };
     assert_ne!(past("a->x"), past("a->y"));
+}
+
+#[test]
+fn down_runs_top_to_bottom_with_upright_line_ends() {
+    let mut g = graph(
+        vec![boxed("in", vec![card("a")]), card("b"), card("c")],
+        vec![edge("a", "b"), edge("a", "c")],
+    );
+    g.direction = Direction::Down;
+    let l = layout(&g);
+    let size = |id| (at(&l, id).width, at(&l, id).height);
+    assert_eq!(size("a"), (240.0, 84.0));
+    // The box's title keeps its room on top.
+    assert_eq!((at(&l, "a").x, at(&l, "a").y), (16.0, 40.0));
+    assert_eq!(size("in"), (272.0, 140.0));
+    let (a, b, c) = (
+        absolute(&l, &g, "a"),
+        absolute(&l, &g, "b"),
+        absolute(&l, &g, "c"),
+    );
+    assert!(b.1 > a.1 + 84.0);
+    assert_eq!(b.1, c.1, "one row");
+    assert!((b.0 - c.0).abs() >= 240.0, "side by side");
+    assert_eq!(l.lines.len(), 2);
+    for (line, to) in l.lines.iter().zip([b, c]) {
+        let (first, last) = (line.points[0], *line.points.last().unwrap());
+        assert_eq!((first.x, first.y), (a.0 + 120.0, a.1 + 84.0));
+        assert_eq!((last.x, last.y), (to.0 + 120.0, to.1));
+    }
+}
+
+#[test]
+fn down_packs_groups_to_a_screens_shape() {
+    let cards = (0..24).map(|i| card(&i.to_string())).collect();
+    let mut g = graph(cards, vec![]);
+    g.direction = Direction::Down;
+    let l = layout(&g);
+    let shape = l.width / l.height;
+    assert!((1.0..3.0).contains(&shape), "{} x {}", l.width, l.height);
 }

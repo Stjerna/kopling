@@ -52,6 +52,10 @@ pub struct View {
     /// focus by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_names: Option<String>,
+    /// Which way links run on the canvas: `right` or `down`. Right by
+    /// default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
     /// The Standard view: the change as one long page, no canvas. Off
     /// when unset, so users from before it keep the canvas; the first-run
     /// setup turns it on.
@@ -72,7 +76,7 @@ pub struct View {
 }
 
 /// The canvas crate's, so the page and the layout name them alike.
-pub use kopling_canvas::Grouping;
+pub use kopling_canvas::{Direction, Grouping};
 
 /// What the page changed: set fields replace the saved ones, and
 /// `reset_widths` go back to their default.
@@ -102,6 +106,7 @@ impl View {
         pick(&mut self.outside, set.outside);
         pick(&mut self.unchanged_links, set.unchanged_links);
         pick(&mut self.line_names, set.line_names);
+        pick(&mut self.direction, set.direction);
         pick(&mut self.group_by, set.group_by);
         pick(&mut self.standard, set.standard);
         pick(&mut self.file_order, set.file_order);
@@ -195,6 +200,7 @@ mod tests {
                 outside: Some(true),
                 unchanged_links: Some(true),
                 line_names: Some("always".into()),
+                direction: Some(Direction::Down),
                 ..View::default()
             },
             ..Change::default()
@@ -211,5 +217,6 @@ mod tests {
         assert_eq!(view.outside, Some(true));
         assert_eq!(view.unchanged_links, Some(true));
         assert_eq!(view.line_names.as_deref(), Some("always"));
+        assert_eq!(view.direction, Some(Direction::Down));
     }
 }

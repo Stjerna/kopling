@@ -292,7 +292,8 @@ impl CanvasView {
                     Some(r) => r.points.clone(),
                     None => {
                         let (s, t) = (rect(&l.source)?, rect(&l.target)?);
-                        vec![(s.x + s.w, s.y + s.h / 2.0), (t.x, t.y + t.h / 2.0)]
+                        let (a, b) = lines::ends(way(world.direction, l), s, t);
+                        vec![a, b]
                     }
                 };
                 let d = link_names::distance(&points, x, y);

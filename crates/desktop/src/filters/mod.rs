@@ -553,6 +553,25 @@ impl Model {
         cx.notify();
     }
 
+    /// **Direction**: which way links run in Flow and Folders. Saved for
+    /// every tab.
+    pub fn set_direction(&mut self, direction: kopling_canvas::Direction, cx: &mut Context<Self>) {
+        if self.direction == direction {
+            return;
+        }
+        self.direction = direction;
+        crate::saved_view::save_flag(
+            &self.server,
+            crate::api::view::SavedView {
+                direction: Some(direction),
+                ..Default::default()
+            },
+            cx,
+        );
+        self.lay_out(cx);
+        cx.notify();
+    }
+
     /// **Show › Generated**: lock files, minified files and the like.
     pub fn toggle_generated(&mut self, cx: &mut Context<Self>) {
         self.rebuild_view(
@@ -683,3 +702,6 @@ pub fn keys<E: InteractiveElement>(el: E, model: &Entity<Model>) -> E {
         m.toggle_close_up(cx)
     }))
 }
+
+#[cfg(all(test, feature = "shot"))]
+mod tests;

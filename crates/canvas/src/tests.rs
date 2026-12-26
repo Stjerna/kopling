@@ -477,3 +477,74 @@ fn tests_hide_while_the_switch_is_off() {
             .unwrap();
     assert!(sent.show_tests);
 }
+
+#[test]
+fn down_puts_users_on_top_and_joins_opened_files_at_their_edge() {
+    let mut lib = file("lib.ts");
+    lib.symbols = vec![
+        symbol("helper", SymbolChange::Added, 1, 10),
+        symbol("inner", SymbolChange::Added, 12, 20),
+    ];
+    lib.calls = vec![Call {
+        name: "inner".into(),
+        lines: vec![5],
+    }];
+    let graph = Workspace {
+        repos: vec![repo("")],
+        files: vec![file("main.ts"), lib],
+        edges: vec![edge("main.ts", "lib.ts", &["helper", "inner"])],
+        ..Default::default()
+    };
+    for grouping in [Grouping::Flow, Grouping::Folder] {
+        let options = Options {
+            grouping,
+            ..Options::default()
+        };
+        let mut input = build_view(&graph, options).input(vec!["lib.ts".into()], Vec::new());
+        input.direction = Direction::Down;
+        let canvas = lay_out(&input);
+        let at = |id: &str| canvas.nodes.iter().find(|n| n.id == id).unwrap();
+        let (main, lib) = (at("file:main.ts"), at("file:lib.ts"));
+        assert!(lib.y >= main.y + main.height);
+        // The functions sit in the card, below its header.
+        for id in ["sym:lib.ts#0", "sym:lib.ts#1"] {
+            let f = at(id);
+            assert_eq!(f.parent.as_deref(), Some("file:lib.ts"));
+            assert!(f.x >= 12.0 && f.x + f.width <= lib.width);
+            assert!(f.y >= 64.0 && f.y + f.height <= lib.height);
+        }
+        // One link between the files, with both names, and one inside.
+        assert_eq!(canvas.links.len(), 2);
+        assert_eq!(canvas.links[0].target, "file:lib.ts");
+        assert_eq!(canvas.links[0].uses.len(), 2);
+        let route = |i: usize| {
+            let id = &canvas.links[i].id;
+            canvas.routes.iter().find(|r| r.id == *id).unwrap()
+        };
+        let end = *route(0).points.last().unwrap();
+        let to = route(0).to;
+        assert_eq!((end.x, end.y), (to.x + lib.width / 2.0, to.y));
+        // The one inside runs from the caller's right to the other's left.
+        let (call, inner) = (route(1), at("sym:lib.ts#1"));
+        let end = *call.points.last().unwrap();
+        assert_eq!((end.x, end.y), (call.to.x, call.to.y + inner.height / 2.0));
+    }
+}
+
+#[test]
+fn diff_never_runs_down() {
+    let graph = Workspace {
+        repos: vec![repo("")],
+        files: vec![file("main.ts"), file("lib.ts")],
+        edges: vec![edge("main.ts", "lib.ts", &["x"])],
+        ..Default::default()
+    };
+    let options = Options {
+        grouping: Grouping::Diff,
+        ..Options::default()
+    };
+    let mut input = build_view(&graph, options).input(Vec::new(), Vec::new());
+    let right = lay_out(&input);
+    input.direction = Direction::Down;
+    assert_eq!(lay_out(&input), right);
+}

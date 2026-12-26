@@ -4,6 +4,9 @@
 //! being moved is a curve.
 
 use gpui_kit::*;
+use kopling_canvas::Direction;
+
+use crate::world::Rect;
 
 /// A line's points on screen, and whether it's lit, dim or plain.
 pub struct Line {
@@ -19,11 +22,23 @@ pub struct Line {
     pub dotted: bool,
 }
 
-/// A curve from the right side of one card to the left side of another,
-/// as React Flow's `getBezierPath` draws it: its start, two control
-/// points and its end, on the canvas.
-pub fn curve(from: (f32, f32), to: (f32, f32)) -> [(f32, f32); 4] {
-    curve_sides(from, 1.0, to, -1.0)
+/// Where a line leaves card `s` and comes into card `t`: right side to
+/// left, or bottom to top when it runs down.
+pub fn ends(way: Direction, s: Rect, t: Rect) -> ((f32, f32), (f32, f32)) {
+    match way {
+        Direction::Right => ((s.x + s.w, s.y + s.h / 2.0), (t.x, t.y + t.h / 2.0)),
+        Direction::Down => ((s.x + s.w / 2.0, s.y + s.h), (t.x + t.w / 2.0, t.y)),
+    }
+}
+
+/// A curve between two cards' [`ends`], as React Flow's `getBezierPath`
+/// draws it: its start, two control points and its end, on the canvas.
+pub fn curve(way: Direction, from: (f32, f32), to: (f32, f32)) -> [(f32, f32); 4] {
+    let turn = |(x, y): (f32, f32)| (y, x);
+    match way {
+        Direction::Right => curve_sides(from, 1.0, to, -1.0),
+        Direction::Down => curve_sides(turn(from), 1.0, turn(to), -1.0).map(turn),
+    }
 }
 
 /// A curve that leaves level by the side `out` says, 1.0 for a card's
@@ -139,7 +154,8 @@ pub fn paint_dots(
 /// How many steps a dotted curve is walked in.
 const SAMPLES: usize = 160;
 
-/// A line of a card being moved: a curve, with its arrows level.
+/// A line of a card being moved: a curve, with its arrows level,
+/// or upright when it runs down.
 fn paint_curve(line: &Line, arrows: bool, window: &mut Window) {
     let [a, c1, c2, b] = [
         line.points[0],
@@ -202,12 +218,18 @@ fn paint_curve(line: &Line, arrows: bool, window: &mut Window) {
         }
     }
     if arrows {
-        // Arrows come in level, from the side their curve does.
-        let level =
-            |toward: Pixels, at: Pixels| point(px(if toward > at { 1.0 } else { -1.0 }), px(0.0));
-        arrow(b + level(c2.x, b.x), b, line.color, line.width, window);
+        // Arrows come in straight, from the side their curve does.
+        let sign = |toward: Pixels, at: Pixels| px(if toward > at { 1.0 } else { -1.0 });
+        let back = |c: Point<Pixels>, at: Point<Pixels>| {
+            if c.y == at.y {
+                point(sign(c.x, at.x), px(0.0))
+            } else {
+                point(px(0.0), sign(c.y, at.y))
+            }
+        };
+        arrow(b + back(c2, b), b, line.color, line.width, window);
         if line.two_way {
-            arrow(a + level(c1.x, a.x), a, line.color, line.width, window);
+            arrow(a + back(c1, a), a, line.color, line.width, window);
         }
     }
 }
@@ -243,5 +265,29 @@ fn arrow(from: Point<Pixels>, to: Point<Pixels>, color: Hsla, width: f32, window
     path.close();
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kopling_canvas::Direction;
+
+    use super::{curve, ends};
+    use crate::world::Rect;
+
+    #[test]
+    fn a_line_down_leaves_by_the_bottom_and_comes_in_by_the_top() {
+        let card = |x, y| Rect {
+            x,
+            y,
+            w: 240.0,
+            h: 84.0,
+        };
+        let (from, to) = ends(Direction::Down, card(0.0, 0.0), card(300.0, 200.0));
+        assert_eq!((from, to), ((120.0, 84.0), (420.0, 200.0)));
+        let [a, c1, c2, b] = curve(Direction::Down, from, to);
+        assert_eq!((a, b), (from, to));
+        assert_eq!((c1.0, c2.0), (from.0, to.0), "straight out and in");
+        assert!(c1.1 > from.1 && c2.1 < to.1);
     }
 }

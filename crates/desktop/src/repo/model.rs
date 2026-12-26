@@ -131,6 +131,8 @@ pub struct Model {
     pub unchanged_links: bool,
     /// **Names on lines**: which lines show their names.
     pub line_names: crate::link_names::Shown,
+    /// **Direction**: which way links run in Flow and Folders.
+    pub direction: kopling_canvas::Direction,
     pub git: crate::git::State,
     pub editor: crate::editor::State,
     pub lsp: crate::lsp::State,
@@ -224,6 +226,7 @@ impl Model {
             reading: Default::default(),
             unchanged_links: crate::saved_view::unchanged_links(cx),
             line_names: crate::saved_view::line_names(cx),
+            direction: crate::saved_view::direction(cx),
             git: Default::default(),
             editor: Default::default(),
             lsp: Default::default(),
@@ -347,6 +350,7 @@ impl Model {
         self.findings.on = crate::saved_view::findings(cx);
         self.unchanged_links = crate::saved_view::unchanged_links(cx);
         self.line_names = crate::saved_view::line_names(cx);
+        self.direction = crate::saved_view::direction(cx);
         self.options.show_outside = loaded.show_outside;
         self.workspace = Some(Arc::new(loaded.workspace));
         self.view = Some(Arc::new(loaded.view));
@@ -418,9 +422,11 @@ impl Model {
         let findings = self.findings.on;
         let unchanged = self.unchanged_links;
         let notes = self.card_notes();
+        let direction = self.direction;
         let work = cx.background_spawn(async move {
             let world = lay_out(
                 &view, &graphs, &opened, &expanded, &whole, &wide, findings, unchanged, &notes,
+                direction,
             );
             crate::moving::kept(world, keep)
         });

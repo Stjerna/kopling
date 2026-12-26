@@ -4,6 +4,26 @@ Each release lists what was added, changed or removed. The release
 script copies the section for the tag into the release notes, and
 stops if there is none.
 
+## v0.57.0
+
+### Added
+
+- **Filters › Direction**: let dependencies on the canvas run **Top to
+  bottom** instead of **Left to right**, in Flow and Folders. Your choice
+  is kept.
+
+### Changed
+
+- Lines on the canvas run straighter: a file with one parent lines up
+  with it, so a chain of files is one straight line, and a file sits in
+  the middle of the files it uses. In very dense changes, some lines
+  still bend to save room.
+
+### Fixed
+
+- On a Mac, you can pan with two fingers, pause, and pan another way
+  without lifting them. Before, the canvas zoomed after the pause.
+
 ## v0.56.0
 
 ### Added

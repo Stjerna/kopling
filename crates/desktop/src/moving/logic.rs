@@ -6,10 +6,10 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-use kopling_canvas::{Grouping, Link, NodeKind};
+use kopling_canvas::{Direction, Grouping, Link, NodeKind};
 use kopling_layout::{Point, Taken, crosses, route_line};
 
-use crate::world::{Drawn, Rect, Route, World, bounds};
+use crate::world::{Drawn, Rect, Route, World, bounds, way};
 
 /// How far each node was moved by hand, by its id, from where the layout
 /// put it.
@@ -65,7 +65,7 @@ pub fn moved(world: &World, ids: &[usize], (dx, dy): (f32, f32)) -> World {
     next.bounds = bounds(&next.nodes);
     // Diff's lines run from row to row, with no routes.
     if next.grouping != Grouping::Diff
-        && let Some(routes) = reroute(&next.nodes, &next.links, &next.routes)
+        && let Some(routes) = reroute(&next.nodes, &next.links, &next.routes, next.direction)
     {
         next.routes = routes;
     }
@@ -111,7 +111,7 @@ pub fn with_offsets(mut world: World, offsets: &Offsets) -> World {
     }
     world.bounds = bounds(&world.nodes);
     if world.grouping != Grouping::Diff
-        && let Some(routes) = reroute(&world.nodes, &world.links, &world.routes)
+        && let Some(routes) = reroute(&world.nodes, &world.links, &world.routes, world.direction)
     {
         world.routes = routes;
     }
@@ -131,10 +131,12 @@ pub fn offsets_to(world: &World, at: &HashMap<String, (f32, f32)>) -> Offsets {
         .collect()
 }
 
-/// The cards and links a layout has, as one number. A new layout with the
+/// The cards and links a layout has, and which way they run, as one
+/// number. A new layout with the
 /// same ones keeps every card where it was, even if moved by hand.
 pub fn shape(world: &World) -> u64 {
     let mut h = DefaultHasher::new();
+    world.direction.hash(&mut h);
     for n in &world.nodes {
         n.id.hash(&mut h);
     }
@@ -164,17 +166,27 @@ fn points(points: &[(f32, f32)]) -> Vec<Point> {
         .collect()
 }
 
+/// `line` with x and y swapped if it runs down.
+fn turned(way: Direction, line: Vec<Point>) -> Vec<Point> {
+    match way {
+        Direction::Right => line,
+        Direction::Down => line.into_iter().map(Point::turned).collect(),
+    }
+}
+
 fn near(a: (f32, f32), b: Rect) -> bool {
     (a.0 - b.x).abs() < 0.5 && (a.1 - b.y).abs() < 0.5
 }
 
 /// New lines for links whose cards have moved since their line was drawn,
 /// or that now run under a card moved into their way. Other lines keep
-/// their path. `None` when nothing changed.
+/// their path. `None` when nothing changed. `route_line` only runs left
+/// to right, so lines that run down are drawn with x and y swapped.
 pub fn reroute(
     nodes: &[Drawn],
     links: &[Link],
     routes: &HashMap<String, Route>,
+    direction: Direction,
 ) -> Option<HashMap<String, Route>> {
     let by_id: HashMap<&str, usize> = nodes
         .iter()
@@ -212,7 +224,11 @@ pub fn reroute(
 
     let mut next: Option<HashMap<String, Route>> = None;
     // Lines that still fit go down first, so new lines keep off them.
-    let mut taken = Taken::default();
+    // Those that run down apart, as they are swapped.
+    let mut taken = HashMap::from([
+        (Direction::Right, Taken::default()),
+        (Direction::Down, Taken::default()),
+    ]);
     let mut redo = Vec::new();
     for link in links {
         let (Some(&s), Some(&t)) = (
@@ -230,18 +246,28 @@ pub fn reroute(
                 if around(s, t).iter().any(|b| crosses(&line, b)) {
                     redo.push((link, s, t));
                 } else {
-                    taken.add(&line);
+                    let way = way(direction, link);
+                    let line = turned(way, line);
+                    taken.entry(way).or_default().add(&line);
                 }
             }
             None => redo.push((link, s, t)),
         }
     }
     for (link, s, t) in redo {
-        let line = route_line(boxes[s], boxes[t], &around(s, t), &taken);
+        let way = way(direction, link);
+        let taken = taken.entry(way).or_default();
+        let turn = |b: kopling_layout::Rect| match way {
+            Direction::Right => b,
+            Direction::Down => b.turned(),
+        };
+        let others: Vec<_> = around(s, t).into_iter().map(turn).collect();
+        let line = route_line(turn(boxes[s]), turn(boxes[t]), &others, taken);
         let next = next.get_or_insert_with(|| routes.clone());
         match line {
             Some(line) => {
                 taken.add(&line);
+                let line = turned(way, line);
                 let route = Route {
                     points: line.iter().map(|p| (p.x as f32, p.y as f32)).collect(),
                     from: (nodes[s].at.x, nodes[s].at.y),
@@ -261,7 +287,7 @@ pub fn reroute(
 mod tests {
     use std::collections::HashMap;
 
-    use kopling_canvas::{Grouping, Link, NodeKind};
+    use kopling_canvas::{Direction, Grouping, Link, NodeKind};
 
     use super::{family, grab_at, limit, moved, offsets_to, reroute, shape, with_offsets};
     use crate::cards::face::Face;
@@ -328,6 +354,7 @@ mod tests {
             links,
             routes,
             grouping: Grouping::Flow,
+            direction: Direction::Right,
             still: false,
             code: Default::default(),
             row_lines: Vec::new(),
@@ -359,14 +386,28 @@ mod tests {
     #[test]
     fn keeps_routes_whose_cards_have_not_moved() {
         let nodes = [node("a", 0.0, 0.0, None), node("b", 400.0, 0.0, None)];
-        assert_eq!(reroute(&nodes, &[link("l", "a", "b")], &straight()), None);
+        assert_eq!(
+            reroute(
+                &nodes,
+                &[link("l", "a", "b")],
+                &straight(),
+                Direction::Right
+            ),
+            None
+        );
     }
 
     #[test]
     fn draws_a_new_line_when_a_card_moved() {
         // Regression: a dropped card's links turned into plain curves.
         let nodes = [node("a", 0.0, 0.0, None), node("b", 400.0, 300.0, None)];
-        let next = reroute(&nodes, &[link("l", "a", "b")], &straight()).expect("new lines");
+        let next = reroute(
+            &nodes,
+            &[link("l", "a", "b")],
+            &straight(),
+            Direction::Right,
+        )
+        .expect("new lines");
         let line = &next["l"];
         assert_eq!(line.points.last(), Some(&(400.0, 342.0)));
         assert_eq!(line.to, (400.0, 300.0));
@@ -384,15 +425,47 @@ mod tests {
             route(&[(240.0, 42.0), (800.0, 42.0)], (0.0, 0.0), (800.0, 0.0)),
         )]
         .into();
-        let next = reroute(&nodes, &[link("l", "a", "b")], &routes).expect("new lines");
+        let next =
+            reroute(&nodes, &[link("l", "a", "b")], &routes, Direction::Right).expect("new lines");
         assert!(!hits(&next["l"].points, nodes[2].at), "{:?}", next["l"]);
     }
 
     #[test]
     fn draws_lines_that_have_no_route_yet() {
         let nodes = [node("a", 0.0, 0.0, None), node("b", 400.0, 0.0, None)];
-        let next = reroute(&nodes, &[link("l", "a", "b")], &HashMap::new()).expect("new lines");
+        let next = reroute(
+            &nodes,
+            &[link("l", "a", "b")],
+            &HashMap::new(),
+            Direction::Right,
+        )
+        .expect("new lines");
         assert!(next["l"].points.len() >= 2);
+    }
+
+    #[test]
+    fn a_line_that_runs_down_goes_from_bottom_to_top_around_cards() {
+        let nodes = [
+            node("a", 0.0, 0.0, None),
+            node("b", 0.0, 600.0, None),
+            node("c", 0.0, 300.0, None),
+        ];
+        let next = reroute(
+            &nodes,
+            &[link("l", "a", "b")],
+            &HashMap::new(),
+            Direction::Down,
+        )
+        .expect("new lines");
+        let line = &next["l"].points;
+        assert_eq!(line.first(), Some(&(120.0, 84.0)));
+        assert_eq!(line.last(), Some(&(120.0, 600.0)));
+        assert!(!hits(line, nodes[2].at), "{line:?}");
+        // It keeps its path until a card moves.
+        assert_eq!(
+            reroute(&nodes, &[link("l", "a", "b")], &next, Direction::Down),
+            None
+        );
     }
 
     // And the app's own.
@@ -415,7 +488,13 @@ mod tests {
             node("a", 0.0, 0.0, None),
             node("b", 400.0, 0.0, Some(0)),
         ];
-        let next = reroute(&nodes, &[link("l", "a", "b")], &HashMap::new()).expect("new lines");
+        let next = reroute(
+            &nodes,
+            &[link("l", "a", "b")],
+            &HashMap::new(),
+            Direction::Right,
+        )
+        .expect("new lines");
         assert_eq!(
             next["l"].points,
             [(240.0, 42.0), (400.0, 42.0)],

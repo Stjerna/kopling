@@ -45,6 +45,11 @@ pub fn line_names(cx: &App) -> crate::link_names::Shown {
     crate::link_names::Shown::from_key(saved(cx).line_names.as_deref())
 }
 
+/// Which way links run on the canvas, as saved. Left to right by default.
+pub fn direction(cx: &App) -> kopling_canvas::Direction {
+    saved(cx).direction.unwrap_or_default()
+}
+
 /// Whether tabs open in the Standard view, as saved. Off when unset:
 /// the first-run setup turns it on for new users.
 pub fn standard(cx: &App) -> bool {
@@ -63,7 +68,8 @@ pub fn side_by_side(cx: &App) -> bool {
 }
 
 /// Saves the switches set in `change` (`findings`, `outside`,
-/// `unchanged_links`, `line_names`, `standard`, `file_order`, `side_by_side`):
+/// `unchanged_links`, `line_names`, `direction`, `standard`, `file_order`,
+/// `side_by_side`):
 /// here at once, for the other tabs, and to the server in the
 /// background.
 pub fn save_flag(server: &Server, change: SavedView, cx: &mut App) {
@@ -79,6 +85,9 @@ pub fn save_flag(server: &Server, change: SavedView, cx: &mut App) {
     }
     if change.line_names.is_some() {
         saved.line_names = change.line_names.clone();
+    }
+    if change.direction.is_some() {
+        saved.direction = change.direction;
     }
     if change.standard.is_some() {
         saved.standard = change.standard;

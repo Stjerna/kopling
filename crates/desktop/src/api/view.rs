@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::Result;
-use kopling_canvas::Grouping;
+use kopling_canvas::{Direction, Grouping};
 use serde::{Deserialize, Serialize};
 
 use crate::server::Server;
@@ -51,6 +51,10 @@ pub struct SavedView {
     /// focus by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_names: Option<String>,
+    /// Which way links run on the canvas: `right` or `down`. Right by
+    /// default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<Direction>,
     /// The Standard view: the change as one long page. Off when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standard: Option<bool>,

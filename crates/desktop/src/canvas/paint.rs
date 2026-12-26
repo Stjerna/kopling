@@ -114,6 +114,10 @@ impl CanvasView {
         if let Ok(w) = text.ch_advance(text.resolve_font(&mono), px(diff_view::CODE_SIZE)) {
             self.char_w = w.as_f32();
         }
+        let pointed_link = self
+            .hover_link
+            .as_ref()
+            .and_then(|id| world.links.iter().find(|l| l.id == *id));
         let hovered = self.hover.as_ref().map(|h| h.id.as_str());
         // A held card or box, and all it holds, moved by the mouse.
         let held = self
@@ -253,11 +257,20 @@ impl CanvasView {
                     cards::repo_box(&mut sink, name, range, color, &pal, p, dim);
                 }
                 (Face::Dir(d), _) => cards::dir_box(&mut sink, d, p, box_dim(i, n), &fonts, &pal),
-                (Face::Symbol(s), NodeKind::Symbol { path, .. }) => {
+                (Face::Symbol(s), NodeKind::Symbol { path, index }) => {
+                    // Top to bottom, lines end at the file: the one under
+                    // the mouse lights the functions it joins.
+                    let joined = world.direction == Direction::Down
+                        && pointed_link.is_some_and(|l| {
+                            let symbols = model.file(path).map(|f| &f.symbols);
+                            symbols
+                                .and_then(|s| s.get(*index))
+                                .is_some_and(|s| l.touches(path, &s.name, s.start_line, s.end_line))
+                        });
                     let look = Look {
                         selected: false,
-                        dim: !near(path) || filtered.fades(&n.id, &n.kind),
-                        hover,
+                        dim: !joined && (!near(path) || filtered.fades(&n.id, &n.kind)),
+                        hover: hover || joined,
                     };
                     cards::symbol_card(&mut sink, s, p, look, &fonts, &pal)
                 }
@@ -371,10 +384,11 @@ impl CanvasView {
             };
             // In Diff, the curve leaves and enters by the sides that face
             // each other.
+            let run = way(world.direction, link);
             let row_curve = rows.map(|l| diff_view::row_curve(s, t, l));
             let (from, to) = match row_curve {
                 Some([a, .., b]) => (a, b),
-                None => ((s.x + s.w, s.y + s.h / 2.0), (t.x, t.y + t.h / 2.0)),
+                None => lines::ends(run, s, t),
             };
             // A line of what is held is a curve until it's dropped; then
             // it finds a new way.
@@ -385,7 +399,9 @@ impl CanvasView {
                 .filter(|_| !(gliding || curve || s_moves && t_moves));
             let points: Vec<(f32, f32)> = match routed {
                 Some(route) => route.points.clone(),
-                None if curve => row_curve.unwrap_or_else(|| lines::curve(from, to)).to_vec(),
+                None if curve => row_curve
+                    .unwrap_or_else(|| lines::curve(run, from, to))
+                    .to_vec(),
                 None if s_moves => {
                     // Both ends move: the line moves along with them.
                     let (dx, dy) = held.map_or((0.0, 0.0), |(_, d)| d);
