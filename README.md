@@ -5,8 +5,8 @@
   </picture>
 </p>
 
-<h3 align="center">Understand code changes</h3>
-<p align="center">Why a change was made, how the files connect, and what the code does.</p>
+<h3 align="center">Review code changes</h3>
+<p align="center">A desktop app for reading and approving code changes. It shows why a change was made, how the files connect, and what the code does.</p>
 <p align="center"><b>Open beta:</b> expect bugs and changes. <a href="https://github.com/Stjerna/kopling/issues">Report a bug</a>.</p>
 
 <p align="center">
@@ -88,12 +88,16 @@ Two ways to look at a change. Switch in the top bar, or press V:
 
 In both:
 
+- Get a notification when a teammate asks for your review, or your
+  coding agent says its change is done.
 - A summary, written by your coding agent, says why the change was made.
   It can split the change into steps, each linked to its files.
 - Follow a name to where it is defined, and see who last changed a line.
 - Live mode follows along while an agent works.
 - Open your GitHub pull requests and GitLab merge requests, comment on
   lines, and approve, without leaving the app.
+- Send a comment to your coding agent. Its answer shows up under your
+  comment.
 - Open a file in your editor, and commit or discard from the app.
 
 On the canvas:
