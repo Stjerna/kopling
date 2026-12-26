@@ -49,6 +49,8 @@ pub type Router = Rc<dyn Fn(Go, &mut App)>;
 pub struct State {
     /// The page shows, not the canvas.
     pub on: bool,
+    /// Old and new code side by side, where the page has room for it.
+    pub side_by_side: bool,
     /// Takes jumps to the page, once it is made.
     pub router: Option<Router>,
     /// The files on the page, in its order: **N** and **P** walk it.
@@ -59,6 +61,7 @@ impl State {
     pub fn new(cx: &App) -> State {
         State {
             on: crate::saved_view::standard(cx),
+            side_by_side: crate::saved_view::side_by_side(cx),
             router: None,
             files: Vec::new(),
         }
@@ -82,6 +85,25 @@ impl Model {
 
     pub fn toggle_standard(&mut self, cx: &mut Context<Self>) {
         self.set_standard(!self.standard.on, cx);
+    }
+
+    pub fn toggle_side_by_side(&mut self, cx: &mut Context<Self>) {
+        self.set_side_by_side(!self.standard.side_by_side, cx);
+    }
+
+    /// Shows old and new code side by side, or in one column, and keeps
+    /// the pick for new tabs.
+    pub fn set_side_by_side(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.standard.side_by_side == on {
+            return;
+        }
+        self.standard.side_by_side = on;
+        let change = SavedView {
+            side_by_side: Some(on),
+            ..SavedView::default()
+        };
+        crate::saved_view::save_flag(&self.server.clone(), change, cx);
+        cx.notify();
     }
 }
 
@@ -118,7 +140,38 @@ pub fn button(model: &Entity<Model>, pal: Palette, cx: &App) -> Option<Div> {
     ))
 }
 
-/// **V** switches between the page and the canvas.
+/// **Unified | Side by side**, for the top bar, while the page shows.
+/// Each is a spot: `side-by-side:0` and `side-by-side:1`.
+pub fn sides_button(model: &Entity<Model>, pal: Palette, cx: &App) -> Option<Div> {
+    let m = model.read(cx);
+    if !m.standard.on || m.graph.as_ref()?.files.is_empty() {
+        return None;
+    }
+    let on = usize::from(m.standard.side_by_side);
+    let model = model.clone();
+    let labels = match crate::repo::top_bar::short() {
+        true => ["Unified", "Split"],
+        false => ["Unified", "Side by side"],
+    };
+    let notes = [
+        ("Old and new code in one column", "group-by"),
+        (
+            "Old code on the left, new code on the right. In a narrow window it stays one column",
+            "group-by",
+        ),
+    ];
+    Some(toggles_noted(
+        "side-by-side",
+        &labels,
+        &notes,
+        on,
+        pal,
+        move |i, _, cx| model.update(cx, |m, cx| m.set_side_by_side(i == 1, cx)),
+    ))
+}
+
+/// **V** switches between the page and the canvas. **B** switches
+/// between one column and side by side: see `grouping`.
 pub fn keys<E: InteractiveElement>(el: E, model: &Entity<Model>) -> E {
     el.on_action(keys::on(model, |m, _: &ToggleStandard, _, cx| {
         m.toggle_standard(cx)

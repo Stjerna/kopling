@@ -9,8 +9,10 @@
 //! The file at the top is the model's selected file: **N**, **P** and
 //! **R** go by it, and picking a file elsewhere scrolls to it.
 
+mod find;
+
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::component::ActiveTheme as _;
@@ -20,7 +22,9 @@ use gpui_kit::*;
 
 use super::logic::{self, Entry, HEAD, Layout, Slot};
 use super::{Go, Router};
+use crate::diff::scrolling::{ListGlide, page_of as page_height};
 use crate::diff::{DiffPanel, Embed, Frame, ROW};
+use crate::graph::{DiffRange, FileNode};
 use crate::keys::{
     self, ArrowNextFile, ArrowPreviousFile, Bottom, FindInFile, NextFile, OpenInEditor, PageDown,
     PageUp, PreviousFile, ScrollDown, ScrollUp, Top, WholeFile,
@@ -31,11 +35,22 @@ use crate::widgets::spot;
 
 /// How far J, K and the arrows scroll, in pixels.
 const STEP: f32 = 60.0;
+/// The room left and right of the files, and how round their corners are.
+const INSET: f32 = 12.0;
+const ROUND: f32 = 6.0;
+/// Narrower than this, the files show in one column, not side by side.
+const SPLIT_MIN: f32 = 760.0;
 /// The tree's width before it was dragged, and how narrow and wide it
 /// can be. Kept in the saved view as `tree`.
 const TREE_W: f32 = 260.0;
 const TREE_MIN: f32 = 160.0;
 const TREE_MAX: f32 = 640.0;
+
+/// Whether a list this wide has room for side by side. It is zero until
+/// the first draw.
+fn has_room(width: Pixels) -> bool {
+    width == px(0.0) || width >= px(SPLIT_MIN)
+}
 
 /// The tree's width now: as dragged, or the default.
 fn tree_width(cx: &App) -> f32 {
@@ -56,6 +71,8 @@ struct Block {
     counted: usize,
     /// A file outside the change that ⌘+click opened: its ✕ closes it.
     visit: bool,
+    /// Its matches, while the find bar shows.
+    found: Option<find::Found>,
     _observe: Option<Subscription>,
 }
 
@@ -68,8 +85,51 @@ impl Block {
             estimate: 1,
             counted: 0,
             visit: false,
+            found: None,
             _observe: None,
         }
+    }
+}
+
+/// A spot on the page, by its file: files above it may fold or grow, and
+/// it is still the same spot.
+struct Place {
+    path: String,
+    visit: bool,
+    /// Slots under the file's first one.
+    below: usize,
+    /// Pixels into that slot.
+    into: f32,
+}
+
+/// What is compared: each repo's range, by its path, and the commit
+/// stepped to.
+#[derive(Default, PartialEq)]
+struct Compared {
+    ranges: BTreeMap<String, Option<DiffRange>>,
+    step: Option<String>,
+}
+
+impl Compared {
+    fn of(m: &Model) -> Compared {
+        Compared {
+            ranges: m
+                .repos
+                .iter()
+                .map(|r| (r.path.clone(), r.range.clone()))
+                .collect(),
+            step: m.step_id(),
+        }
+    }
+
+    /// Whether `new` compares something else. A repo added or taken off
+    /// leaves the others as they were.
+    fn differs(&self, new: &Compared) -> bool {
+        self.step != new.step
+            || self
+                .ranges
+                .iter()
+                .any(|(path, range)| new.ranges.get(path).is_some_and(|r| r != range))
     }
 }
 
@@ -78,12 +138,16 @@ impl Block {
 struct Head {
     block: usize,
     path: String,
-    status: &'static str,
+    status: String,
+    /// Its open comment threads.
+    threads: usize,
     added: u32,
     removed: u32,
     reviewed: bool,
     can_review: bool,
     folded: bool,
+    /// Folded for its size: it says so, with a button.
+    held: bool,
     visit: bool,
     panel: Option<Entity<DiffPanel>>,
     has_whole: bool,
@@ -107,8 +171,20 @@ pub struct Page {
     folded_dirs: HashSet<String>,
     /// Files folded or opened by hand: `true` is folded.
     folds: HashMap<String, bool>,
-    /// Where **← Back** goes: the list's offset before each jump.
-    trail: Vec<Pixels>,
+    /// The reviewed files, as last seen: a new tick folds its file.
+    reviewed: HashSet<String>,
+    /// Each file's open comment threads, this frame.
+    threads: HashMap<String, usize>,
+    /// Find in every file, on ⌘F, while it shows.
+    find: Option<find::Find>,
+    /// Where **← Back** goes: the spot at the top before each jump.
+    trail: Vec<Place>,
+    /// A key's scroll on its way, across files.
+    glide: ListGlide,
+    /// The files show side by side now. Their panels read it.
+    split: Rc<Cell<bool>>,
+    /// What the files outside the change were opened on.
+    compared: Compared,
     /// The file at the top, as last told to the model.
     current: Option<String>,
     tree_scroll: ScrollHandle,
@@ -145,7 +221,13 @@ impl Page {
             order: logic::Order::default(),
             folded_dirs: HashSet::new(),
             folds: HashMap::new(),
+            reviewed: HashSet::new(),
+            threads: HashMap::new(),
+            find: None,
             trail: Vec::new(),
+            glide: ListGlide::default(),
+            split: Rc::default(),
+            compared: Compared::default(),
             current: None,
             tree_scroll: ScrollHandle::new(),
             _model: observe,
@@ -163,10 +245,26 @@ impl Page {
         if !m.standard.on {
             return;
         }
+        // Ticked or not, on R too: it folds or opens by that again.
+        let reviewed = m.reviewed_set();
+        if *reviewed != self.reviewed {
+            for path in reviewed.symmetric_difference(&self.reviewed) {
+                self.folds.remove(path);
+            }
+            self.reviewed = reviewed.clone();
+        }
         let walk = m.walk();
         self.order = crate::saved_view::file_order(cx);
         let files = logic::page_order(&walk, self.order, &walk);
-        if files != self.files {
+        let compared = Compared::of(m);
+        // Another range: files opened from outside the change show the
+        // old one.
+        let stale = self.compared.differs(&compared) && self.blocks.iter().any(|b| b.visit);
+        self.compared = compared;
+        if stale {
+            self.blocks.retain(|b| !b.visit);
+        }
+        if stale || files != self.files {
             self.rebuild(files.clone(), cx);
         }
         if self.model.read(cx).standard.files != files {
@@ -188,18 +286,38 @@ impl Page {
     }
 
     /// Makes the blocks for `files`, keeping the panels of files that
-    /// stay.
+    /// stay. A file ⌘+click opened stays under the file it was under, or
+    /// the nearest one above that is left. It goes when it is in the
+    /// change by now: the page has it then.
     fn rebuild(&mut self, files: Vec<String>, cx: &mut Context<Self>) {
-        let mut old: HashMap<String, Block> = self
-            .blocks
-            .drain(..)
-            .filter(|b| !b.visit)
-            .map(|b| (b.path.clone(), b))
-            .collect();
+        let mut old: HashMap<String, Block> = HashMap::new();
+        // Each with how many of the old files were above it.
+        let mut visits: Vec<(usize, Block)> = Vec::new();
+        let mut above: Vec<String> = Vec::new();
+        for b in self.blocks.drain(..) {
+            if b.visit {
+                visits.push((above.len(), b));
+            } else {
+                above.push(b.path.clone());
+                old.insert(b.path.clone(), b);
+            }
+        }
         self.blocks = files
             .iter()
             .map(|p| old.remove(p).unwrap_or_else(|| Block::new(p.clone())))
             .collect();
+        for (n, visit) in visits {
+            if files.contains(&visit.path) {
+                continue;
+            }
+            let under = above[..n].iter().rev().find_map(|p| self.index(p));
+            let mut at = under.map_or(0, |i| i + 1);
+            // After the ones already there, to keep their order.
+            while self.blocks.get(at).is_some_and(|b| b.visit) {
+                at += 1;
+            }
+            self.blocks.insert(at, visit);
+        }
         self.files = files;
         self.relayout(false, cx);
     }
@@ -221,6 +339,33 @@ impl Page {
         logic::starts_folded(changed, m.reviewed_set().contains(&b.path))
     }
 
+    /// Whether block `b` is folded for its size: not by hand, and not
+    /// for being reviewed.
+    fn held(&self, b: &Block, cx: &App) -> bool {
+        self.folded(b, cx)
+            && !self.folds.contains_key(&b.path)
+            && !self.model.read(cx).reviewed_set().contains(&b.path)
+    }
+
+    /// Whether every changed file is folded.
+    fn all_folded(&self, cx: &App) -> bool {
+        self.blocks.iter().all(|b| b.visit || self.folded(b, cx))
+    }
+
+    /// **Fold all** and **Open all**.
+    fn fold_all(&mut self, folded: bool, cx: &mut Context<Self>) {
+        let top = self.top_block();
+        for b in self.blocks.iter().filter(|b| !b.visit) {
+            self.folds.insert(b.path.clone(), folded);
+        }
+        self.relayout(!folded, cx);
+        // Folded, the file you were in stays at the top.
+        if folded && let Some(b) = top {
+            self.scroll_to_block(b);
+        }
+        cx.notify();
+    }
+
     /// Works out where each file sits again. With `keep`, the line at
     /// the top stays there when files above it change. True when
     /// anything moved.
@@ -238,7 +383,7 @@ impl Page {
                 b.counted = id;
                 b.estimate = match file.note() {
                     Some(_) => 1,
-                    None => crate::diff::data::rows(&file).len().max(1),
+                    None => crate::diff::estimate(&file, self.split.get()).max(1),
                 };
             }
         }
@@ -246,7 +391,9 @@ impl Page {
             .blocks
             .iter()
             .map(|b| {
-                if self.folded(b, cx) {
+                if self.held(b, cx) {
+                    logic::HELD
+                } else if self.folded(b, cx) {
                     0
                 } else if let Some(p) = &b.panel {
                     p.read(cx).count()
@@ -271,7 +418,9 @@ impl Page {
         }
         if keep && let Some(slot) = kept.filter(|&s| s != top) {
             let y = -(px(slot as f32 * ROW) + px(into));
-            base.set_offset(point(base.offset().x, y));
+            let (from, to) = (base.offset(), point(base.offset().x, y));
+            base.set_offset(to);
+            self.glide.shift(from, to);
         }
         true
     }
@@ -305,6 +454,7 @@ impl Page {
         let embed = Embed {
             path: self.blocks[i].path.clone(),
             start: self.blocks[i].start.clone(),
+            split: self.split.clone(),
         };
         let (model, scroll) = (self.model.clone(), self.scroll.clone());
         let panel = cx.new(|cx| DiffPanel::embedded(model, embed, scroll, cx));
@@ -316,6 +466,33 @@ impl Page {
         self.blocks[i].panel = Some(panel.clone());
         self.blocks[i]._observe = Some(observe);
         panel
+    }
+
+    /// Side by side when it is picked and there is room, else one
+    /// column. The line at the top stays there.
+    fn sync_split(&mut self, cx: &mut Context<Self>) {
+        let width = self.scroll.0.borrow().base_handle.bounds().size.width;
+        let split = self.model.read(cx).standard.side_by_side && has_room(width);
+        if split == self.split.get() {
+            return;
+        }
+        let place = self.place();
+        let pilot = self.pilot();
+        let line = pilot.as_ref().and_then(|p| p.read(cx).place());
+        self.split.set(split);
+        for b in &mut self.blocks {
+            b.counted = 0;
+        }
+        self.relayout(false, cx);
+        match (pilot, line) {
+            (Some(p), Some(line)) => p.update(cx, |p, _| p.go_to_place(Some(line))),
+            _ => {
+                let base = self.scroll.0.borrow().base_handle.clone();
+                if let Some(y) = place.and_then(|p| self.offset_of(&p)) {
+                    base.set_offset(point(base.offset().x, y));
+                }
+            }
+        }
     }
 
     /// The slot at the top of the list.
@@ -369,6 +546,9 @@ impl Page {
         let Some(b) = self.index(path) else {
             return;
         };
+        if self.folded(&self.blocks[b], cx) {
+            self.folds.insert(path.to_string(), false);
+        }
         self.current = Some(path.to_string());
         let path = path.to_string();
         self.model.update(cx, |m, cx| m.select(Some(path), cx));
@@ -379,8 +559,7 @@ impl Page {
 
     /// Goes where a file asked, with a way back.
     fn go(&mut self, go: Go, cx: &mut Context<Self>) {
-        let offset = self.scroll.0.borrow().base_handle.offset().y;
-        self.trail.push(offset);
+        self.trail.extend(self.place());
         match go {
             Go::Jump(jump) => {
                 let Some(b) = self.index(&jump.path) else {
@@ -467,10 +646,58 @@ impl Page {
         }
     }
 
-    /// **← Back**: where the last jump left. False when there is none.
+    /// The spot at the top of the list. `None` with no files.
+    fn place(&self) -> Option<Place> {
+        let scrolled = -self.scroll.0.borrow().base_handle.offset().y.as_f32();
+        let slot = (scrolled / ROW).floor().max(0.0) as usize;
+        let top = slot.min(self.layout.total.checked_sub(1)?);
+        let file = self.layout.file_at(top)?;
+        let b = self.blocks.get(file)?;
+        Some(Place {
+            path: b.path.clone(),
+            visit: b.visit,
+            below: top - self.layout.starts[file],
+            into: if top == slot {
+                scrolled - slot as f32 * ROW
+            } else {
+                0.0
+            },
+        })
+    }
+
+    /// The offset that brings `place` to the top: its file's header when
+    /// the file is folded or got shorter. `None` when the file is gone.
+    fn offset_of(&self, place: &Place) -> Option<Pixels> {
+        let b = self
+            .blocks
+            .iter()
+            .position(|b| b.path == place.path && b.visit == place.visit)?;
+        let start = *self.layout.starts.get(b)?;
+        let rows = self.layout.counts[b];
+        let (below, into) = match place.below < HEAD + rows {
+            true => (place.below, place.into),
+            false => (0, 0.0),
+        };
+        Some(-px((start + below) as f32 * ROW + into))
+    }
+
+    /// Scrolls by `dy` pixels, gliding there.
+    fn glide_by(&mut self, dy: f32, cx: &mut Context<Self>) {
+        self.glide.add(&self.scroll, dy);
+        cx.notify();
+    }
+
+    /// **← Back**: where the last jump left, or the one before it when
+    /// that file is gone. False when there is none.
     pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(y) = self.trail.pop() else {
-            return false;
+        self.relayout(false, cx);
+        let y = loop {
+            let Some(place) = self.trail.pop() else {
+                return false;
+            };
+            if let Some(y) = self.offset_of(&place) {
+                break y;
+            }
         };
         let base = self.scroll.0.borrow().base_handle.clone();
         base.set_offset(point(base.offset().x, y));
@@ -522,17 +749,22 @@ impl Page {
                     block: i,
                     path: b.path.clone(),
                     status: match file {
-                        _ if b.visit => "Outside the change",
-                        Some(f) if f.status == "added" => "New",
-                        Some(f) if f.status == "deleted" => "Deleted",
-                        Some(f) if f.renamed_from().is_some() => "Renamed",
-                        _ => "",
+                        _ if b.visit => "Outside the change".into(),
+                        Some(f) => match (mark(f), f.renamed_from()) {
+                            ("Renamed", Some(old)) => {
+                                format!("Renamed from {}", old_name(old, &b.path))
+                            }
+                            (mark, _) => mark.into(),
+                        },
+                        None => String::new(),
                     },
+                    threads: self.threads.get(&b.path).copied().unwrap_or(0),
                     added: file.map_or(0, |f| f.additions),
                     removed: file.map_or(0, |f| f.deletions),
                     reviewed: reviewed.contains(&b.path),
                     can_review: !b.visit && m.can_review(&b.path),
                     folded: self.folded(b, cx),
+                    held: self.held(b, cx),
                     visit: b.visit,
                     panel: b.panel.clone(),
                     has_whole: panel.is_some_and(|p| p.has_whole()),
@@ -545,6 +777,74 @@ impl Page {
             })
             .collect()
     }
+}
+
+/// What happened to a file as a whole. Empty for one that only changed.
+fn mark(file: &FileNode) -> &'static str {
+    match file.status.as_str() {
+        "added" => "New",
+        "deleted" => "Deleted",
+        _ if file.renamed_from().is_some() => "Renamed",
+        _ => "",
+    }
+}
+
+/// How a renamed file's old path shows: its name alone in the same
+/// folder.
+fn old_name<'a>(old: &'a str, now: &str) -> &'a str {
+    // `now` may have its repo's key in front.
+    let (from, to) = (logic::folder_of(old), logic::folder_of(now));
+    let same = to == from || to.ends_with(&format!("/{from}"));
+    match same && logic::name_of(old) != logic::name_of(now) {
+        true => logic::name_of(old),
+        false => old,
+    }
+}
+
+/// How many open comment threads a file has. None shows nothing.
+fn threads_mark(n: usize, pal: Palette) -> Option<Div> {
+    (n > 0).then(|| {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(3.0))
+            .text_size(px(11.0))
+            .text_color(pal.accent)
+            .child(
+                svg()
+                    .path(crate::icons::COMMENTS)
+                    .size(px(11.0))
+                    .text_color(pal.accent),
+            )
+            .child(n.to_string())
+    })
+}
+
+/// Row `k` of a big folded file's [`logic::HELD`]: its middle one says
+/// why it is folded, with **Show diff**.
+fn held_row(k: usize, head: &Head, page: &WeakEntity<Page>, pal: Palette) -> Div {
+    let row = div().h(px(ROW));
+    if k != logic::HELD / 2 {
+        return row;
+    }
+    let (b, page) = (head.block, page.clone());
+    row.flex()
+        .items_center()
+        .gap_3()
+        .px_4()
+        .text_size(px(13.0))
+        .text_color(pal.muted)
+        .child(format!(
+            "Folded because it is big: {} changed lines.",
+            head.added + head.removed
+        ))
+        .child(spot(
+            chip(("standard-show", b), "Show diff", true, pal).on_click(move |_, _, cx| {
+                let _ = page.update(cx, |p, cx| p.toggle_fold(b, cx));
+            }),
+            format!("standard-show:{b}"),
+        ))
 }
 
 /// A small button with a border, lit when `on`.
@@ -626,8 +926,8 @@ fn header(
         .bg(pal.surface_2)
         .border_1()
         .border_color(pal.border)
-        .rounded_t(px(6.0))
-        .when(head.folded, |el| el.rounded_b(px(6.0)))
+        .rounded_t(px(ROUND))
+        .when(head.folded && !head.held, |el| el.rounded_b(px(ROUND)))
         .text_size(px(13.0))
         .child(
             div()
@@ -674,12 +974,15 @@ fn header(
         .when(!head.status.is_empty(), |el| {
             el.child(
                 div()
-                    .flex_none()
+                    .flex_shrink(1.0)
+                    .min_w_0()
+                    .truncate()
                     .text_size(px(12.0))
                     .text_color(pal.muted)
-                    .child(head.status),
+                    .child(head.status.clone()),
             )
         })
+        .children(threads_mark(head.threads, pal))
         .when(!head.visit, |el| {
             el.child(
                 div()
@@ -805,6 +1108,8 @@ impl Page {
                 } => {
                     let file = m.file(&path);
                     let (added, removed) = file.map_or((0, 0), |f| (f.additions, f.deletions));
+                    let mark = file.map_or("", |f| mark(f));
+                    let threads = self.threads.get(&path).copied().unwrap_or(0);
                     let done = reviewed.contains(&path);
                     let on = lit.as_deref() == Some(path.as_str());
                     row.pl(px(8.0 + depth as f32 * 14.0 + 12.0))
@@ -832,27 +1137,49 @@ impl Page {
                         .when(done, |el| {
                             el.child(div().flex_none().text_color(pal.added).child("✓"))
                         })
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(px(11.0))
-                                .text_color(pal.added)
-                                .child(format!("+{added}")),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(px(11.0))
-                                .text_color(pal.removed)
-                                .child(format!("−{removed}")),
-                        )
+                        .children(threads_mark(threads, pal))
+                        .when(!mark.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(11.0))
+                                    .text_color(pal.muted)
+                                    .child(mark),
+                            )
+                        })
+                        // A new file has no removed lines, and a deleted
+                        // one no added ones.
+                        .when(mark != "Deleted", |el| {
+                            el.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(11.0))
+                                    .text_color(pal.added)
+                                    .child(format!("+{added}")),
+                            )
+                        })
+                        .when(mark != "New", |el| {
+                            el.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(11.0))
+                                    .text_color(pal.removed)
+                                    .child(format!("−{removed}")),
+                            )
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| this.go_to_file(&path, cx)))
                 }
             }
         });
         let count = self.files.len();
+        let (added, removed) = self
+            .files
+            .iter()
+            .filter_map(|p| m.file(p))
+            .fold((0, 0), |(a, r), f| (a + f.additions, r + f.deletions));
         let width = tree_width(cx);
         let dragging = self.resize.is_some();
+        let all_folded = self.all_folded(cx);
         let edge = div()
             .id("standard-tree-edge")
             .absolute()
@@ -908,7 +1235,35 @@ impl Page {
                         div()
                             .font_weight(FontWeight::NORMAL)
                             .child(count.to_string()),
-                    ),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(pal.added)
+                            .child(format!("+{added}")),
+                    )
+                    .child(
+                        div()
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(pal.removed)
+                            .child(format!("−{removed}")),
+                    )
+                    .when(count > 0, |el| {
+                        el.child(spot(
+                            div()
+                                .id("standard-fold-all")
+                                .flex_none()
+                                .font_weight(FontWeight::NORMAL)
+                                .cursor_pointer()
+                                .hover(|el| el.text_color(pal.text))
+                                .child(if all_folded { "Open all" } else { "Fold all" })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.fold_all(!all_folded, cx)
+                                })),
+                            "standard-fold-all",
+                        ))
+                    }),
             )
             .child(
                 div()
@@ -929,15 +1284,15 @@ impl Render for Page {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = Palette::of(window);
         let mono = cx.theme().mono_font_family.clone();
+        self.sync_split(cx);
         self.relayout(true, cx);
         if self.make_panels(cx) {
             self.relayout(true, cx);
         }
+        self.find_again(cx);
+        self.threads = self.model.read(cx).open_threads();
         self.tell_current(cx);
-        let pilot = self.pilot();
-        if let Some(p) = &pilot {
-            p.update(cx, |p, _| p.glide_frame(window));
-        }
+        self.glide.frame(&self.scroll, window);
         let heads = Rc::new(self.heads(cx));
         let panels: Rc<Vec<Option<Entity<DiffPanel>>>> =
             Rc::new(self.blocks.iter().map(|b| b.panel.clone()).collect());
@@ -948,7 +1303,7 @@ impl Render for Page {
             .blocks
             .iter()
             .filter_map(|b| b.panel.as_ref()?.read(cx).widest())
-            .max_by_key(|(_, columns)| *columns)
+            .max_by(|(_, a), (_, b)| a.as_f32().total_cmp(&b.as_f32()))
             .map(|(ix, _)| ix);
         let list_heads = heads.clone();
         let list_mono = mono.clone();
@@ -962,12 +1317,22 @@ impl Render for Page {
             .size
             .height
             .as_f32();
-        let tail = ((height / ROW) as usize).saturating_sub(HEAD + 2);
+        // Folded, it is only a header and the room after it.
+        let tail = ((height / ROW).ceil() as usize).saturating_sub(HEAD + logic::GAP);
         let count = layout.total + tail;
+        let (picked, split) = (self.model.read(cx).standard.side_by_side, self.split.get());
         let list = uniform_list("standard-rows", count, move |range, window, cx| {
             let first = range.start;
             let base = handle.0.borrow().base_handle.clone();
             let (left, width) = (-base.offset().x, base.bounds().size.width);
+            // The width changed what there is room for, like when the
+            // window did: once more, after this frame.
+            if split != (picked && has_room(width)) {
+                let page = page.clone();
+                cx.defer(move |cx| {
+                    let _ = page.update(cx, |_, cx| cx.notify());
+                });
+            }
             let mut frames: HashMap<usize, Option<Frame>> = HashMap::new();
             range
                 .map(|i| match layout.slot(i) {
@@ -980,26 +1345,35 @@ impl Render for Page {
                             div()
                                 .absolute()
                                 .top(px(ROW * 0.5))
-                                .left(px(12.0))
-                                .right(px(12.0))
+                                .left_0()
+                                .right_0()
                                 .h(px(ROW * 1.5))
-                                .child(header(
-                                    &list_heads[file],
-                                    &page,
-                                    &model,
-                                    list_mono.clone(),
-                                    pal,
-                                    cx,
+                                .child(spot(
+                                    header(
+                                        &list_heads[file],
+                                        &page,
+                                        &model,
+                                        list_mono.clone(),
+                                        pal,
+                                        cx,
+                                    ),
+                                    format!("standard-head:{file}"),
                                 )),
                         )
                         .into_any_element(),
-                    Some(Slot::Body { file, .. }) => {
+                    Some(Slot::Body { file, row }) => {
+                        let held = list_heads[file].held;
                         let frame = frames.entry(file).or_insert_with(|| {
                             panels[file]
                                 .as_ref()
+                                .filter(|_| !held)
                                 .and_then(|p| p.update(cx, |p, cx| p.prepare(window, cx)))
                         });
-                        match frame {
+                        let row = match frame {
+                            _ if held => held_row(row, &list_heads[file], &page, pal)
+                                .ml(left)
+                                .w(width)
+                                .into_any_element(),
                             Some(frame) => frame.item(i, left, width, first),
                             None => div()
                                 .h(px(ROW))
@@ -1010,8 +1384,40 @@ impl Render for Page {
                                 .text_color(pal.muted)
                                 .child("Loading…")
                                 .into_any_element(),
-                        }
+                        };
+                        // The file's edges, under its header's. They stay
+                        // put when the code scrolls sideways.
+                        div()
+                            .relative()
+                            .child(row)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left(left)
+                                    .w(width)
+                                    .h_full()
+                                    .border_l_1()
+                                    .border_r_1()
+                                    .border_color(pal.border),
+                            )
+                            .into_any_element()
                     }
+                    // The file's bottom edge, when it isn't folded.
+                    Some(Slot::Gap { file }) if layout.counts[file] > 0 => div()
+                        .h(px(ROW))
+                        .child(
+                            div()
+                                .ml(left)
+                                .w(width)
+                                .h(px(ROUND))
+                                .border_l_1()
+                                .border_r_1()
+                                .border_b_1()
+                                .border_color(pal.border)
+                                .rounded_b(px(ROUND)),
+                        )
+                        .into_any_element(),
                     _ => div().h(px(ROW)).into_any_element(),
                 })
                 .collect::<Vec<_>>()
@@ -1027,10 +1433,10 @@ impl Render for Page {
             div()
                 .absolute()
                 .top_0()
-                .left(px(12.0))
-                .right(px(12.0))
+                .left(px(INSET))
+                .right(px(INSET))
                 .h(px(ROW * 1.5))
-                .bg(pal.surface)
+                .bg(pal.bg)
                 .child(header(
                     &heads[f],
                     &page_of(cx),
@@ -1079,7 +1485,7 @@ impl Render for Page {
                 })
             })
             .collect();
-        let find = pilot.and_then(|p| p.update(cx, |p, cx| p.find_bar(pal, cx)));
+        let find = self.find_bar(pal, cx);
         let body = div()
             .id("standard-body")
             .flex_1()
@@ -1091,7 +1497,15 @@ impl Render for Page {
                 }
             }))
             .children(pickers)
-            .child(list)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(INSET))
+                    .right(px(INSET))
+                    .child(list),
+            )
             .child(Scrollbar::vertical(&self.scroll))
             .children(sticky)
             .children(back);
@@ -1153,25 +1567,17 @@ pub fn keys<E: InteractiveElement>(el: E, page: &Entity<Page>, cx: &App) -> E {
     };
     let held = page.clone();
     let finder = page.clone();
-    el.on_action(keys::on(page, move |p, _: &ScrollDown, _, cx| {
-        if let Some(pl) = pilot(p) {
-            pl.update(cx, |pl, cx| pl.glide_by(STEP, cx));
-        }
+    el.on_action(keys::on(page, |p, _: &ScrollDown, _, cx| {
+        p.glide_by(STEP, cx)
     }))
-    .on_action(keys::on(page, move |p, _: &ScrollUp, _, cx| {
-        if let Some(pl) = pilot(p) {
-            pl.update(cx, |pl, cx| pl.glide_by(-STEP, cx));
-        }
+    .on_action(keys::on(page, |p, _: &ScrollUp, _, cx| {
+        p.glide_by(-STEP, cx)
     }))
-    .on_action(keys::on(page, move |p, _: &PageDown, _, cx| {
-        if let Some(pl) = pilot(p) {
-            pl.update(cx, |pl, cx| pl.glide_by(pl.page(), cx));
-        }
+    .on_action(keys::on(page, |p, _: &PageDown, _, cx| {
+        p.glide_by(page_height(&p.scroll), cx)
     }))
-    .on_action(keys::on(page, move |p, _: &PageUp, _, cx| {
-        if let Some(pl) = pilot(p) {
-            pl.update(cx, |pl, cx| pl.glide_by(-pl.page(), cx));
-        }
+    .on_action(keys::on(page, |p, _: &PageUp, _, cx| {
+        p.glide_by(-page_height(&p.scroll), cx)
     }))
     .on_action(keys::on(page, |p, _: &Top, _, cx| {
         let base = p.scroll.0.borrow().base_handle.clone();
@@ -1194,13 +1600,10 @@ pub fn keys<E: InteractiveElement>(el: E, page: &Entity<Page>, cx: &App) -> E {
         }
     }))
     .on_action(move |_: &FindInFile, window, cx| {
-        let Some(pl) = finder.read(cx).pilot() else {
-            return;
-        };
         if finder.read(cx).model.read(cx).dialog.is_some() {
             return;
         }
-        pl.update(cx, |pl, cx| pl.open_find(window, cx));
+        finder.update(cx, |p, cx| p.open_find(window, cx));
     })
     .on_action(|_: &ArrowNextFile, window, cx| window.dispatch_action(Box::new(NextFile), cx))
     .on_action(|_: &ArrowPreviousFile, window, cx| {

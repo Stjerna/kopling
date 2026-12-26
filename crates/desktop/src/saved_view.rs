@@ -56,8 +56,14 @@ pub fn file_order(cx: &App) -> crate::standard::logic::Order {
     crate::standard::logic::Order::from_key(saved(cx).file_order.as_deref())
 }
 
+/// Whether the Standard view shows old and new code side by side, as
+/// saved. Off by default.
+pub fn side_by_side(cx: &App) -> bool {
+    saved(cx).side_by_side.unwrap_or(false)
+}
+
 /// Saves the switches set in `change` (`findings`, `outside`,
-/// `unchanged_links`, `line_names`, `standard`, `file_order`):
+/// `unchanged_links`, `line_names`, `standard`, `file_order`, `side_by_side`):
 /// here at once, for the other tabs, and to the server in the
 /// background.
 pub fn save_flag(server: &Server, change: SavedView, cx: &mut App) {
@@ -79,6 +85,9 @@ pub fn save_flag(server: &Server, change: SavedView, cx: &mut App) {
     }
     if change.file_order.is_some() {
         saved.file_order = change.file_order.clone();
+    }
+    if change.side_by_side.is_some() {
+        saved.side_by_side = change.side_by_side;
     }
     let server = server.clone();
     cx.background_spawn(async move {

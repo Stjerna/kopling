@@ -12,6 +12,7 @@ use crate::api;
 use crate::frames::Frames;
 use crate::handoff::Pull;
 use crate::home::{self, How, OnOpen, Picker};
+use crate::hosts::HostKind;
 use crate::keys::{self, OpenRepo};
 use crate::repo::tab::Tab;
 use crate::saved_view::Saved;
@@ -53,12 +54,22 @@ pub struct Kopling {
     /// "New to kopling?", in the corner, once the server is found.
     offer: Option<Entity<crate::tutorial::offer::Offer>>,
     /// The first-run setup, while it shows.
-    onboarding: Option<Entity<crate::onboarding::Onboarding>>,
+    pub(crate) onboarding: Option<Entity<crate::onboarding::Onboarding>>,
     /// **Set up your agent?**, for a user who updated.
     agent_card: Option<Entity<crate::onboarding::card::AgentCard>>,
     /// The tab bar, and the tabs closed: see `tabs`.
     pub(crate) tabs_ui: crate::tabs::State,
     _focus: Subscription,
+}
+
+/// The code hosts the server's build has. Blocks: call it off the main
+/// thread.
+fn code_hosts(server: &Server) -> Vec<HostKind> {
+    let features = api::settings::features(server).unwrap_or_default();
+    HostKind::ALL
+        .into_iter()
+        .filter(|h| features.iter().any(|f| f == h.feature()))
+        .collect()
 }
 
 impl Kopling {
@@ -213,27 +224,13 @@ impl Kopling {
             let server = server.clone();
             async move {
                 let status = api::onboarding::status(&server).unwrap_or_default();
-                let github =
-                    api::settings::features(&server).is_ok_and(|f| f.iter().any(|f| f == "github"));
-                (status, github)
+                (status, code_hosts(&server))
             }
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (status, github) = work.await;
+            let (status, hosts) = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let me = cx.entity().downgrade();
                 if status.show {
-                    let on_end: crate::onboarding::OnEnd =
-                        std::rc::Rc::new(move |_, window, cx| {
-                            // After this update: Esc ends it from inside one of `Kopling`'s.
-                            let me = me.clone();
-                            window.defer(cx, move |_, cx| {
-                                let _ = me.update(cx, |this, cx| {
-                                    this.onboarding = None;
-                                    cx.notify();
-                                });
-                            });
-                        });
                     // New users start in the Standard view: the tabs
                     // open now, and the ones after.
                     for tab in &this.tabs {
@@ -247,11 +244,9 @@ impl Kopling {
                         ..Default::default()
                     };
                     crate::saved_view::save_flag(&server, change, cx);
-                    let o = crate::onboarding::Onboarding::new(server.clone(), github, on_end, cx);
-                    let focus = o.read(cx).focus.clone();
-                    window.focus(&focus, cx);
-                    this.onboarding = Some(o);
+                    this.show_onboarding(server, hosts, window, cx);
                 } else if status.offer_agents {
+                    let me = cx.entity().downgrade();
                     this.agent_card = Some(crate::onboarding::card::AgentCard::new(
                         server.clone(),
                         me,
@@ -262,6 +257,54 @@ impl Kopling {
             });
         })
         .detach();
+    }
+
+    /// **Run setup again**: the first-run setup once more. The view stays
+    /// as it is.
+    fn run_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(server) = self.server().cloned().filter(|_| !self.stopped) else {
+            return;
+        };
+        let work = cx.background_spawn({
+            let server = server.clone();
+            async move { code_hosts(&server) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let hosts = work.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.onboarding.is_none() {
+                    this.show_onboarding(server, hosts, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Shows the setup, and gives the focus back to the tab when it ends.
+    fn show_onboarding(
+        &mut self,
+        server: Server,
+        hosts: Vec<HostKind>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let me = cx.entity().downgrade();
+        let on_end: crate::onboarding::OnEnd = std::rc::Rc::new(move |_, window, cx| {
+            // After this update: Esc ends it from inside one of `Kopling`'s.
+            let me = me.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    this.onboarding = None;
+                    this.focus_tab(window, cx);
+                    cx.notify();
+                });
+            });
+        });
+        let o = crate::onboarding::Onboarding::new(server, hosts, on_end, cx);
+        let focus = o.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        self.onboarding = Some(o);
+        cx.notify();
     }
 
     /// Closes What's new, and remembers it was seen.
@@ -1012,6 +1055,11 @@ impl Render for Kopling {
                 el.children(crate::titlebar::empty(&self.tabs_ui.moving))
             })
             .child(div().flex_1().min_h_0().child(body))
+            .on_action(
+                cx.listener(|this, _: &crate::onboarding::RunSetup, window, cx| {
+                    this.run_setup(window, cx)
+                }),
+            )
             // The tour: a demo opens with it on.
             .on_action(
                 cx.listener(|this, e: &crate::tutorial::StartTour, window, cx| {

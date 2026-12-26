@@ -37,6 +37,10 @@ pub const GAP: usize = 1;
 /// A file with more changed lines than this starts folded.
 pub const BIG: u32 = 400;
 
+/// Rows a big folded file shows instead of its diff: why it is folded,
+/// and the button that shows it, with room above and under.
+pub const HELD: usize = 3;
+
 /// Whether a file starts folded, before it is folded or opened by hand:
 /// reviewed, or too big to read on the page.
 pub fn starts_folded(changed: u32, reviewed: bool) -> bool {

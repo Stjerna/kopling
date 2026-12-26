@@ -12,7 +12,7 @@
 
 use std::ops::Range;
 
-use super::data::Row;
+use super::data::{LineKind, Row, Side};
 
 /// A place in the rows: before byte `col` of row `row`'s text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -36,6 +36,8 @@ pub struct Selection {
     pub anchor: Caret,
     pub head: Caret,
     pub unit: Unit,
+    /// Side by side, the half it is in: it takes that half's code only.
+    pub side: Option<Side>,
 }
 
 impl Selection {
@@ -51,8 +53,23 @@ impl Selection {
             anchor: at,
             head: at,
             unit,
+            side: None,
         }
         .snapped(rows)
+    }
+
+    /// The same, in one half of side by side.
+    pub fn on(self, side: Option<Side>) -> Selection {
+        Selection { side, ..self }
+    }
+
+    /// Whether it can take code from `row`: not from the other half.
+    fn takes(&self, row: Option<&Row>) -> bool {
+        match (self.side, row) {
+            (Some(Side::Old), Some(Row::Code(code))) => code.kind != LineKind::Added,
+            (Some(Side::New), Some(Row::Code(code))) => code.kind != LineKind::Removed,
+            _ => true,
+        }
     }
 
     /// The mouse moved to `at`, or a Shift+click there.
@@ -94,7 +111,7 @@ impl Selection {
     /// past the end of the line, to the next. `None` for a row outside.
     pub fn in_row(&self, rows: &[Row], row: usize) -> Option<(Range<usize>, bool)> {
         let (a, b) = self.span(rows);
-        if row < a.row || row > b.row || a == b {
+        if row < a.row || row > b.row || a == b || !self.takes(rows.get(row)) {
             return None;
         }
         let len = text(rows, row).len();
@@ -264,6 +281,7 @@ mod tests {
             text,
             source: source.to_string(),
             colors,
+            changed: Vec::new(),
             quiet: false,
             hunk: 0,
         })

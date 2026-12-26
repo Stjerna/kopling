@@ -16,7 +16,8 @@ use super::expand::{STEP, Way};
 use super::links::{self, Definitions, Jump, file_name};
 use super::notes;
 use super::sections::{Item, Sections};
-use super::{CODE_SIZE, DiffPanel, ROW, SIGN_WIDTH};
+use super::split::{Line, Lines};
+use super::{CODE_SIZE, DiffPanel, Halves, ROW, SIGN_WIDTH};
 use crate::graph::{FileNode, SymbolChange};
 use crate::theme::Palette;
 use crate::widgets::spot;
@@ -71,7 +72,7 @@ pub(super) struct Look {
     /// The Blame button is on, and the column, once loaded.
     pub blame_on: bool,
     pub blame: Option<Rc<BlameShown>>,
-    /// Rows that flash, by their index in the list, and which flash it is.
+    /// The diff's rows that flash, and which flash it is.
     pub flash: Option<(Rc<HashSet<usize>>, usize)>,
     /// Symbols whose outside uses are open.
     pub open: Rc<HashSet<usize>>,
@@ -113,35 +114,159 @@ impl Look {
     }
 }
 
-/// The row at `ix` in the list: a section's row, then the diff's.
-/// Section rows stay put when the code scrolls sideways: `left` is how
-/// far it has, and `width` the list's.
+/// Where an item of the list is drawn.
+#[derive(Clone, Copy)]
+pub(super) struct At {
+    /// Its index in the list.
+    pub ix: usize,
+    /// How far the list scrolled sideways, and its width.
+    pub left: Pixels,
+    pub width: Pixels,
+    /// The first item the list draws.
+    pub first: usize,
+}
+
+/// An item of the list: a section's row, then the diff's lines. Section
+/// rows stay put when the code scrolls sideways.
 pub(super) fn item(
-    ix: usize,
+    at: At,
     rows: &[Row],
+    lines: &Lines,
+    halves: Option<Halves>,
     look: &Look,
-    left: Pixels,
-    width: Pixels,
-    first: usize,
 ) -> AnyElement {
-    let n = look.above;
-    let el = match ix.checked_sub(n) {
-        None => match look.sections.items.get(ix) {
+    let At {
+        ix,
+        left,
+        width,
+        first,
+    } = at;
+    let Some(line) = ix.checked_sub(look.above) else {
+        return match look.sections.items.get(ix) {
             Some(item) => section(ix, item, look).ml(left).w(width).into_any_element(),
             None => div().h(px(ROW)).into_any_element(),
-        },
-        Some(_) => match &rows[ix - n] {
-            Row::Comment(i) => super::comments::row(ix, *i, first, look, left, width),
-            r => {
-                let sel = look.selection.and_then(|s| s.in_row(rows, ix - n));
-                row(ix, r, sel, look)
-            }
-        },
+        };
     };
+    match (lines.get(line), halves) {
+        (Some(Line::Full(r)), _) => {
+            let el = match &rows[r] {
+                Row::Comment(i) => super::comments::row(ix, *i, first, look, left, width),
+                row_ => {
+                    let sel = look.selection.and_then(|s| s.in_row(rows, r));
+                    let el = row(look.above + r, row_, sel, look);
+                    match halves {
+                        // The halves stay put, so what is between does.
+                        Some(_) => div().ml(left).w(width).child(el).into_any_element(),
+                        None => el,
+                    }
+                }
+            };
+            flashed(el, r, look)
+        }
+        (Some(Line::Pair(old, new)), Some(halves)) => pair_row(at, (old, new), rows, halves, look),
+        _ => div().h(px(ROW)).into_any_element(),
+    }
+}
+
+/// `el`, row `r` of the diff, with a fading color when it was jumped to.
+fn flashed(el: AnyElement, r: usize, look: &Look) -> AnyElement {
     match &look.flash {
-        Some((flashed, n)) if flashed.contains(&ix) => flash(el, ix, *n, look.pal),
+        Some((rows, n)) if rows.contains(&r) => flash(el, r, *n, look.pal),
         _ => el,
     }
+}
+
+/// Old code on the left and new code on the right. The line numbers stay
+/// put when the code scrolls sideways, and both halves scroll together.
+fn pair_row(
+    at: At,
+    (old, new): (Option<usize>, Option<usize>),
+    rows: &[Row],
+    halves: Halves,
+    look: &Look,
+) -> AnyElement {
+    let pal = look.pal;
+    let code = |r: Option<usize>| match rows.get(r?) {
+        Some(Row::Code(code)) => Some((r?, code)),
+        _ => None,
+    };
+    let half = |r: Option<usize>, side: Side| {
+        let name = match side {
+            Side::Old => "half-old",
+            Side::New => "half-new",
+        };
+        let el = div()
+            .id(ElementId::NamedInteger(name.into(), at.ix as u64))
+            .w(halves.width)
+            .h_full()
+            .flex_none()
+            .overflow_hidden()
+            .when(side == Side::New, |el| {
+                el.border_l_1().border_color(pal.border)
+            });
+        let Some((r, code)) = code(r) else {
+            // Nothing on this side.
+            return el.bg(pal.surface_2.opacity(0.6));
+        };
+        let sel = look
+            .selection
+            .filter(|s| s.side == Some(side))
+            .and_then(|s| s.in_row(rows, r));
+        let ix = look.above + r;
+        let line = half_row(ix, code, side, sel, at.left, look);
+        el.child(flashed(with_line_menu(ix, code, line, look), r, look))
+    };
+    let blame = look.blame.as_ref().map(|b| match code(new) {
+        Some((r, code)) => blame_cell(look.above + r, code, b, look),
+        None => div()
+            .w(halves.blame)
+            .h_full()
+            .flex_none()
+            .border_r_1()
+            .border_color(pal.border),
+    });
+    // As wide as the code scrolls, so the list knows how far that is.
+    div()
+        .w(at.width + halves.over)
+        .h(px(ROW))
+        .flex_none()
+        .child(
+            div()
+                .ml(at.left)
+                .w(at.width)
+                .h_full()
+                .flex()
+                .children(blame)
+                .child(half(old, Side::Old))
+                .child(half(new, Side::New)),
+        )
+        .into_any_element()
+}
+
+/// One half of a line: its number on `side`, its sign, and its code.
+fn half_row(ix: usize, code: &Code, side: Side, sel: Selected, left: Pixels, look: &Look) -> Div {
+    let (bg, sign, sign_color) = ground(code, look);
+    let sign = match (side, code.kind) {
+        // An unchanged line takes its comments in the right half.
+        (Side::Old, LineKind::Context) => div().w(px(SIGN_WIDTH)).flex_none().into_any_element(),
+        _ => sign_cell(ix, code, sign, sign_color, look),
+    };
+    line_base(
+        div().w_full().h(px(ROW)).flex().items_center(),
+        code,
+        bg,
+        look,
+    )
+    .child(number(code.no(side), look))
+    .child(sign)
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .child(text_of(ix, code, sel, look).ml(-left)),
+    )
 }
 
 /// A fading color over a row the panel jumped to.
@@ -643,32 +768,34 @@ fn row(ix: usize, row: &Row, sel: Selected, look: &Look) -> AnyElement {
                 ))
                 .into_any_element()
         }
-        Row::Code(code) => {
-            let panel = look.panel.clone();
-            let comment = look.comments.as_ref().and_then(|c| c.takes(code));
-            let code_owned = code.clone();
-            // Around the row, so the menu doesn't take the code's font.
-            div()
-                .id(ElementId::NamedInteger("code-line".into(), ix as u64))
-                .w_full()
-                .child(code_row(ix, base, code, sel, look))
-                .context_menu(move |menu, window, cx| {
-                    let selected = gpui_kit::base::TextSelection::selected_text(window, cx);
-                    let at = window.mouse_position();
-                    match panel.upgrade() {
-                        Some(p) => {
-                            p.read(cx)
-                                .line_menu(menu, &panel, &code_owned, comment, at, selected)
-                        }
-                        None => menu,
-                    }
-                })
-                .into_any_element()
-        }
+        Row::Code(code) => with_line_menu(ix, code, code_row(ix, base, code, sel, look), look),
         Row::Finding(i) => finding_row(base, *i, look),
         Row::Note { i, part } => note_row(ix, base, *i, *part, look),
         Row::Comment(_) => base.into_any_element(),
     }
+}
+
+/// `line`, the row of `code`, with the line's menu on a right-click.
+fn with_line_menu(ix: usize, code: &Code, line: Div, look: &Look) -> AnyElement {
+    let panel = look.panel.clone();
+    let comment = look.comments.as_ref().and_then(|c| c.takes(code));
+    let code_owned = code.clone();
+    // Around the row, so the menu doesn't take the code's font.
+    div()
+        .id(ElementId::NamedInteger("code-line".into(), ix as u64))
+        .w_full()
+        .child(line)
+        .context_menu(move |menu, window, cx| {
+            let selected = gpui_kit::base::TextSelection::selected_text(window, cx);
+            let at = window.mouse_position();
+            match panel.upgrade() {
+                Some(p) => p
+                    .read(cx)
+                    .line_menu(menu, &panel, &code_owned, comment, at, selected),
+                None => menu,
+            }
+        })
+        .into_any_element()
 }
 
 /// A line's cell in the blame column: a bar that is stronger for newer
@@ -853,33 +980,54 @@ fn hidden_row(
 }
 
 fn code_row(ix: usize, base: Div, code: &Code, sel: Selected, look: &Look) -> Div {
+    let (bg, sign, sign_color) = ground(code, look);
+    line_base(base, code, bg, look)
+        .children(look.blame.as_ref().map(|b| blame_cell(ix, code, b, look)))
+        // Excerpts have one number: the file's line.
+        .when(look.excerpts.is_none(), |el| {
+            el.child(number(code.old_no, look))
+        })
+        .child(number(code.new_no, look))
+        .child(sign_cell(ix, code, sign, sign_color, look))
+        .child(text_of(ix, code, sel, look))
+}
+
+/// A line's ground, and its sign and the sign's color.
+fn ground(code: &Code, look: &Look) -> (Option<Hsla>, &'static str, Hsla) {
     let pal = look.pal;
     // A line of an excerpt that uses changed code: tinted, with a `›`.
     let hit = look
         .excerpts
         .as_ref()
         .is_some_and(|e| code.new_no.is_some_and(|n| e.hits.contains(&n)));
-    let (bg, sign, sign_color) = match code.kind {
+    match code.kind {
         LineKind::Context if hit => (Some(pal.accent.opacity(0.12)), "›", pal.accent),
         LineKind::Context => (None, "", pal.muted),
         LineKind::Added => (Some(pal.added_bg), "+", pal.added),
         LineKind::Removed => (Some(pal.removed_bg), "−", pal.removed),
-    };
-    let number = |n: Option<u32>| {
-        div()
-            .w(look.number)
-            .flex()
-            .flex_none()
-            .justify_end()
-            .pr_2()
-            .text_color(pal.muted)
-            .children(n.map(|n| n.to_string()))
-    };
+    }
+}
+
+/// A line number's cell.
+fn number(n: Option<u32>, look: &Look) -> Div {
+    div()
+        .w(look.number)
+        .flex()
+        .flex_none()
+        .justify_end()
+        .pr_2()
+        .text_color(look.pal.muted)
+        .children(n.map(|n| n.to_string()))
+}
+
+/// What a line of code is drawn on: its font and ground, and the mouse
+/// on it.
+fn line_base(base: Div, code: &Code, bg: Option<Hsla>, look: &Look) -> Div {
     base.group("line")
         .font_family(look.mono.clone())
         .text_size(px(CODE_SIZE))
         .line_height(px(ROW))
-        .text_color(pal.text)
+        .text_color(look.pal.text)
         .whitespace_nowrap()
         .when_some(bg, |el, bg| el.bg(bg))
         .when(code.quiet && look.lit_hunk != Some(code.hunk), |el| {
@@ -900,22 +1048,19 @@ fn code_row(ix: usize, base: Div, code: &Code, sel: Selected, look: &Look) -> Di
                 let _ = panel.update(cx, |p, cx| p.press(e, window, cx));
             }
         })
-        .children(look.blame.as_ref().map(|b| blame_cell(ix, code, b, look)))
-        // Excerpts have one number: the file's line.
-        .when(look.excerpts.is_none(), |el| el.child(number(code.old_no)))
-        .child(number(code.new_no))
-        .child(sign_cell(ix, code, sign, sign_color, look))
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .pr_8()
-                .children(pieces(ix, code, sel.clone(), look))
-                // The line's end, selected, as a browser shows it.
-                .when(sel.is_some_and(|(_, on)| on), |el| {
-                    el.child(div().w(px(6.0)).h(px(ROW)).bg(look.selection_bg))
-                }),
-        )
+}
+
+/// The line's text, with what is selected of it.
+fn text_of(ix: usize, code: &Code, sel: Selected, look: &Look) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .pr_8()
+        .children(pieces(ix, code, sel.clone(), look))
+        // The line's end, selected, as a browser shows it.
+        .when(sel.is_some_and(|(_, on)| on), |el| {
+            el.child(div().w(px(6.0)).h(px(ROW)).bg(look.selection_bg))
+        })
 }
 
 /// The `+` or `−` of a line. On a line that takes a comment, pointing
@@ -995,30 +1140,33 @@ fn pieces(ix: usize, code: &Code, sel: Selected, look: &Look) -> Vec<AnyElement>
     let pal = look.pal;
     // The row's index in the diff's rows, under the sections.
     let row = ix.saturating_sub(look.above);
-    let selected = HighlightStyle {
-        background_color: Some(look.selection_bg),
-        ..Default::default()
+    // The words that changed, on a stronger ground than their line. What
+    // find marks goes over them, and what is selected over all.
+    let strong = match code.kind {
+        LineKind::Removed => pal.removed.opacity(0.28),
+        _ => pal.added.opacity(0.28),
     };
+    let changed = code.changed.iter().map(|r| (r.clone(), strong)).collect();
+    let found = look.found.iter().flat_map(|f| f.on(row));
+    let found = found
+        .map(|(r, here)| (r, super::find::ground(here)))
+        .collect();
+    let picked = sel.iter().map(|(s, _)| (s.clone(), look.selection_bg));
+    let grounds = links::on_top(vec![changed, found, picked.collect()]);
     let styled = |range: std::ops::Range<usize>| {
         let colors = links::clip(&code.colors, range.clone())
             .into_iter()
             .map(|(r, syntax)| (r, pal.syntax.style(syntax)));
-        let picked = sel
-            .iter()
-            .flat_map(|(s, _)| links::clip(&[(s.clone(), ())], range.clone()))
-            .map(|(r, ())| (r, selected));
-        let marks: Vec<_> = look.found.iter().flat_map(|f| f.on(row)).collect();
-        let found = links::clip(&marks, range.clone())
+        let grounds = links::clip(&grounds, range.clone())
             .into_iter()
-            .map(|(r, here)| {
+            .map(|(r, ground)| {
                 let style = HighlightStyle {
-                    background_color: Some(super::find::ground(here)),
+                    background_color: Some(ground),
                     ..Default::default()
                 };
                 (r, style)
             });
-        let colors: Vec<_> = combine_highlights(colors, found).collect();
-        let lit: Vec<_> = combine_highlights(colors, picked).collect();
+        let lit: Vec<_> = combine_highlights(colors, grounds).collect();
         StyledText::new(code.text[range].to_string()).with_highlights(lit)
     };
     if let Some(e) = &look.excerpts {

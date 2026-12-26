@@ -11,6 +11,14 @@ impl DiffPanel {
         p.selection.is_some_and(|s| !s.is_empty(&p.rows))
     }
 
+    /// The selected code, as a copy takes it.
+    pub(crate) fn selected_code(&self) -> String {
+        self.picked
+            .selection
+            .map(|s| select::copied(&self.picked.rows, &s))
+            .unwrap_or_default()
+    }
+
     /// Lets go of the selection, as a click elsewhere or Esc does. A
     /// Shift+click can still grow it.
     pub(super) fn unpick(&mut self, cx: &mut Context<Self>) {
@@ -22,14 +30,36 @@ impl DiffPanel {
     }
 
     /// Where `at`, a point in the window, is in the code: the row under
-    /// it, and the letter nearest. Shapes that one row only.
-    pub(super) fn caret_at(&self, at: Point<Pixels>, window: &Window) -> select::Caret {
+    /// it, and the letter nearest. Side by side, in the half of `side`.
+    /// Shapes that one row only.
+    pub(super) fn caret_at(
+        &self,
+        at: Point<Pixels>,
+        side: Option<Side>,
+        window: &Window,
+    ) -> select::Caret {
         let rows = &self.body.rows;
         let base = self.scroll.0.borrow().base_handle.clone();
         let (bounds, offset) = (base.bounds(), base.offset());
         let y = (at.y - bounds.top() - offset.y).as_f32();
-        let row = select::row_at(y, ROW, self.above(), rows.len());
-        let x = at.x - bounds.left() - offset.x - self.picked.code_left;
+        let lines = self.lines();
+        let line = select::row_at(y, ROW, self.above(), lines.len());
+        let row = match side {
+            None => lines.row(line),
+            Some(side) => match lines.row_on(line, side) {
+                Some((row, true)) => row,
+                // Under the last code of this half: its end.
+                Some((row, false)) => {
+                    let col = match rows.get(row) {
+                        Some(Row::Code(code)) => code.text.len(),
+                        _ => 0,
+                    };
+                    return select::Caret { row, col };
+                }
+                None => return select::Caret { row: 0, col: 0 },
+            },
+        };
+        let x = at.x - bounds.left() - offset.x - self.code_left(side);
         let col = match rows.get(row) {
             Some(Row::Code(code)) if x > px(0.0) && !code.text.is_empty() => {
                 let font = Font {
@@ -54,6 +84,16 @@ impl DiffPanel {
         select::Caret { row, col }
     }
 
+    /// How far the code is from the list's left, before it scrolls
+    /// sideways: in the half of `side`, side by side.
+    fn code_left(&self, side: Option<Side>) -> Pixels {
+        match (&self.picked.halves, side) {
+            (Some(h), Some(Side::Old)) => h.blame + h.code,
+            (Some(h), Some(Side::New)) => h.blame + h.width + h.code,
+            _ => self.picked.code_left,
+        }
+    }
+
     /// A press on a row of code: starts a selection there, or grows
     /// the one there was with Shift. Not on the line numbers or the
     /// sign, which keep their clicks.
@@ -64,11 +104,24 @@ impl DiffPanel {
         cx: &mut Context<Self>,
     ) {
         let base = self.scroll.0.borrow().base_handle.clone();
-        let left = base.bounds().left() + base.offset().x + self.picked.code_left;
-        if e.position.x < left {
+        let from_left = e.position.x - base.bounds().left();
+        // The half that was pressed. Its numbers stay in place when the
+        // code scrolls sideways.
+        let side = self.picked.halves.as_ref().map(|h| {
+            if from_left < h.blame + h.width {
+                Side::Old
+            } else {
+                Side::New
+            }
+        });
+        let scrolled = match side {
+            Some(_) => px(0.0),
+            None => base.offset().x,
+        };
+        if from_left < scrolled + self.code_left(side) {
             return;
         }
-        let at = self.caret_at(e.position, window);
+        let at = self.caret_at(e.position, side, window);
         let rows = self.body.rows.clone();
         let earlier = self
             .picked
@@ -76,8 +129,8 @@ impl DiffPanel {
             .or(self.picked.cleared)
             .filter(|_| Rc::ptr_eq(&rows, &self.picked.rows));
         let selection = match earlier {
-            Some(s) if e.modifiers.shift => s.drag(&rows, at),
-            _ => select::Selection::press(&rows, at, e.click_count),
+            Some(s) if e.modifiers.shift && s.side == side => s.drag(&rows, at),
+            _ => select::Selection::press(&rows, at, e.click_count).on(side),
         };
         self.picked.selection = Some(selection);
         self.picked.cleared = None;
@@ -90,12 +143,12 @@ impl DiffPanel {
     }
 
     /// The mouse moved to `at` while it drags.
-    pub(super) fn drag_to(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn drag_to(&mut self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
         self.picked.mouse = at;
         let Some(s) = self.picked.selection else {
             return;
         };
-        let moved = s.drag(&self.picked.rows, self.caret_at(at, window));
+        let moved = s.drag(&self.picked.rows, self.caret_at(at, s.side, window));
         if moved != s {
             self.picked.selection = Some(moved);
             self.sync_picked(cx);
@@ -103,7 +156,7 @@ impl DiffPanel {
         }
     }
 
-    pub(super) fn let_go(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn let_go(&mut self, cx: &mut Context<Self>) {
         self.picked.dragging = false;
         self.picked._scrolling = None;
         self.sync_picked(cx);

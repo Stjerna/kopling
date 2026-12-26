@@ -364,22 +364,22 @@ impl DiffPanel {
 
     /// The code row at or above the top of the view, and how many rows
     /// the top is below it.
-    fn place(&self) -> Option<(Option<u32>, Option<u32>, usize, Pixels)> {
+    pub(crate) fn place(&self) -> Option<CodePlace> {
         let scrolled = -self.scroll.0.borrow().base_handle.offset().y.as_f32();
         let top = (scrolled / ROW).floor().max(0.0) as usize;
         let into = px(scrolled - top as f32 * ROW);
         let top = top.checked_sub(self.above())?;
-        let rows = &self.body.rows;
-        let at = (0..=top.min(rows.len().checked_sub(1)?))
+        let (rows, lines) = (&self.body.rows, self.lines());
+        let at = (0..=top.min(lines.len().checked_sub(1)?))
             .rev()
-            .find(|&i| matches!(rows[i], Row::Code(_)))?;
-        let Row::Code(code) = &rows[at] else {
+            .find(|&i| matches!(rows[lines.row(i)], Row::Code(_)))?;
+        let Row::Code(code) = &rows[lines.row(at)] else {
             return None;
         };
         Some((code.old_no, code.new_no, top - at, into))
     }
 
-    fn go_to_place(&mut self, place: Option<(Option<u32>, Option<u32>, usize, Pixels)>) {
+    pub(crate) fn go_to_place(&mut self, place: Option<CodePlace>) {
         let Some((old_no, new_no, below, into)) = place else {
             return;
         };
@@ -390,7 +390,8 @@ impl DiffPanel {
         else {
             return;
         };
-        let top = (self.above() + at + below).min(self.above() + rows.len().saturating_sub(1));
+        let lines = self.lines();
+        let top = self.above() + (lines.of(at) + below).min(lines.len().saturating_sub(1));
         let handle = self.scroll.0.borrow().base_handle.clone();
         // The list's height may not know the new rows yet: no clamp.
         let y = -(px(top as f32 * ROW) + into);
@@ -446,6 +447,7 @@ impl DiffPanel {
             matches!(r, Row::Comment(i) if matches!(self.body.shown_part(*i), Some(Part::Form { k: 0, .. })))
         }) {
             let n = self.comments.ui.form_rows;
+            let i = self.lines().of(i);
             self.scroll
                 .scroll_to_item(self.above() + i + n - 1, ScrollStrategy::Nearest);
             self.scroll
@@ -539,6 +541,10 @@ impl DiffPanel {
         }
     }
 }
+
+/// A line of code by its old and new number, how many lines the top of
+/// the view is below it, and how far into that one.
+pub(crate) type CodePlace = (Option<u32>, Option<u32>, usize, Pixels);
 
 pub(super) fn row(
     ix: usize,

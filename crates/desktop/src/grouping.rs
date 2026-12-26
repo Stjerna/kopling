@@ -71,10 +71,17 @@ impl Model {
     }
 
     pub fn step_grouping(&mut self, cx: &mut Context<Self>) {
+        // The Standard view has two ways to show its files, no boxes.
+        if self.standard.on {
+            return self.toggle_side_by_side(cx);
+        }
         self.set_grouping(next(self.options.grouping), cx);
     }
 
     pub fn step_grouping_back(&mut self, cx: &mut Context<Self>) {
+        if self.standard.on {
+            return self.toggle_side_by_side(cx);
+        }
         self.set_grouping(previous(self.options.grouping), cx);
     }
 }
@@ -127,7 +134,8 @@ pub fn button(model: &Entity<Model>, pal: Palette, cx: &App) -> Option<Div> {
     ))
 }
 
-/// **B** steps to the next grouping, and **Shift+B** back.
+/// **B** steps to the next grouping, and **Shift+B** back. In the
+/// Standard view both switch between one column and side by side.
 pub fn keys<E: InteractiveElement>(el: E, model: &Entity<Model>) -> E {
     el.on_action(keys::on(model, |m, _: &GroupBy, _, cx| m.step_grouping(cx)))
         .on_action(keys::on(model, |m, _: &GroupByBack, _, cx| {

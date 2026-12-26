@@ -58,6 +58,10 @@ pub struct SavedView {
     /// by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_order: Option<String>,
+    /// The Standard view shows old and new code side by side. Off by
+    /// default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_by_side: Option<bool>,
     /// Panel widths in pixels, by panel: `files` (the diff), `filters`,
     /// `history`, `comments`, `summary`, `drawer`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

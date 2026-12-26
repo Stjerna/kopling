@@ -33,6 +33,14 @@ impl HostKind {
         }
     }
 
+    /// Its name in the server's list of features, like "github".
+    pub fn feature(self) -> &'static str {
+        match self {
+            HostKind::GitHub => "github",
+            HostKind::GitLab => "gitlab",
+        }
+    }
+
     /// Where the server keeps a downloaded change request, before its
     /// number: `refs/kopling/pr/` or `refs/kopling/mr/`.
     pub fn refs(self) -> &'static str {

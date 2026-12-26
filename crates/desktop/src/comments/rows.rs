@@ -314,6 +314,7 @@ mod tests {
             text: String::new(),
             source: String::new(),
             colors: Vec::new(),
+            changed: Vec::new(),
             quiet: false,
             hunk: 0,
         })

@@ -112,7 +112,7 @@ impl Panel {
             let Some((rows, _)) = &f.look.flash else {
                 return Vec::new();
             };
-            let mut at: Vec<usize> = rows.iter().map(|i| i - f.above).collect();
+            let mut at: Vec<usize> = rows.iter().copied().collect();
             at.sort_unstable();
             at.iter()
                 .filter_map(|&i| match f.rows.get(i)? {

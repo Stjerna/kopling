@@ -43,7 +43,10 @@ pub fn top_bar(model: &Entity<Model>, width: f32, pal: Palette, cx: &App) -> Div
     SHORT_NOW.with(|s| s.set(short));
     let m = model.read(cx);
     let repo = m.repo();
-    let totals = m.graph.as_ref().map(|g| {
+    // In a narrow window the Standard view's tree has them alone: its
+    // switch takes the room.
+    let totals = m.graph.as_ref().filter(|_| !(short && m.standard.on));
+    let totals = totals.map(|g| {
         let n = g.files.len();
         let added: u32 = g.files.iter().map(|f| f.additions).sum();
         let removed: u32 = g.files.iter().map(|f| f.deletions).sum();
@@ -91,6 +94,7 @@ pub fn top_bar(model: &Entity<Model>, width: f32, pal: Palette, cx: &App) -> Div
         .min_w_0()
         .children(totals)
         .children(crate::standard::button(model, pal, cx).map(|b| spot(b, "standard")))
+        .children(crate::standard::sides_button(model, pal, cx).map(|b| spot(b, "sides")))
         .children(crate::grouping::button(model, pal, cx).map(|b| spot(b, "grouping")))
         .children(crate::reading::progress(model, pal, cx))
         .children(crate::github::review::button(model, pal, cx))

@@ -1,13 +1,18 @@
 //! The first-run setup: a few steps in a dialog, shown once on a fresh
 //! install. It ends by offering the tour. **Skip setup**, Esc or a click
 //! outside end it on any step. Either way the server keeps that it was
-//! seen, so it doesn't come back.
+//! seen, so it doesn't come back. **Run setup again** in Settings ›
+//! Tutorial ([`RunSetup`]) shows it once more.
 //!
+//! - [`accounts`]: who is logged in to GitHub and GitLab.
 //! - [`card`]: **Set up your agent?**, in the window's corner.
 //! - [`steps`]: the steps, in order (no GPUI).
 
+mod accounts;
 pub mod card;
 pub mod steps;
+#[cfg(all(test, feature = "shot"))]
+mod tests;
 
 use std::rc::Rc;
 
@@ -16,6 +21,7 @@ use gpui_kit::*;
 
 use crate::api;
 use crate::api::editor::Editors;
+use crate::hosts::HostKind;
 use crate::server::Server;
 use crate::settings::agents::AgentsPanel;
 use crate::settings::look::{self, Look};
@@ -24,6 +30,11 @@ use crate::themes::logic::SYSTEM;
 use crate::tutorial::StartTour;
 
 use steps::Step;
+
+/// Shows the setup again: **Run setup again**, in Settings › Tutorial.
+#[derive(Clone, Debug, Default, PartialEq, Action)]
+#[action(namespace = kopling, no_json)]
+pub struct RunSetup;
 
 /// How the setup ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,8 +53,8 @@ pub type OnEnd = Rc<dyn Fn(End, &mut Window, &mut App)>;
 pub struct Onboarding {
     server: Server,
     step: Step,
-    /// The build has GitHub.
-    github: bool,
+    /// The code hosts the build has.
+    hosts: Vec<HostKind>,
     agents: Entity<AgentsPanel>,
     /// The editors, once the server answers.
     editors: Option<Editors>,
@@ -51,10 +62,16 @@ pub struct Onboarding {
     /// Ended already: `on_end` was called.
     ended: bool,
     pub focus: FocusHandle,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl Onboarding {
-    pub fn new(server: Server, github: bool, on_end: OnEnd, cx: &mut App) -> Entity<Onboarding> {
+    pub fn new(
+        server: Server,
+        hosts: Vec<HostKind>,
+        on_end: OnEnd,
+        cx: &mut App,
+    ) -> Entity<Onboarding> {
         let agents = cx.new(|cx| AgentsPanel::new(server.clone(), cx).bare());
         let focus = cx.focus_handle();
         cx.new(|cx| {
@@ -73,12 +90,13 @@ impl Onboarding {
             Onboarding {
                 server,
                 step: Step::Welcome,
-                github,
+                hosts,
                 agents,
                 editors: None,
                 on_end,
                 ended: false,
                 focus,
+                _subscriptions: accounts::follow(cx),
             }
         })
     }
@@ -93,12 +111,12 @@ impl Onboarding {
 
     /// The next step. On the last, nothing.
     pub fn next(&mut self, cx: &mut Context<Self>) {
-        self.go(steps::next(self.step, self.github), cx);
+        self.go(steps::next(self.step, !self.hosts.is_empty()), cx);
     }
 
     /// The step before. On the first, nothing.
     pub fn back(&mut self, cx: &mut Context<Self>) {
-        self.go(steps::back(self.step, self.github), cx);
+        self.go(steps::back(self.step, !self.hosts.is_empty()), cx);
     }
 
     /// Ends the setup, once: the server is told it was seen, and
@@ -181,7 +199,8 @@ impl Onboarding {
                 } else if chosen == "dark" {
                     2
                 } else {
-                    0
+                    // Another theme, picked in Settings: none of these.
+                    usize::MAX
                 };
                 let this = cx.entity().downgrade();
                 let theme = crate::widgets::toggles(
@@ -240,27 +259,7 @@ impl Onboarding {
                     .child(editors)
                     .into_any_element()
             }
-            Step::GitHub => div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child("Connect to see your pull requests, and the reviews you're asked for.")
-                .child(
-                    div().flex().child(
-                        look::button(
-                            "onboarding-github",
-                            "Connect to GitHub…",
-                            Look::Plain,
-                            true,
-                            pal,
-                        )
-                        .on_click(
-                            cx.listener(|_, _, window, cx| crate::github::connect(window, cx)),
-                        ),
-                    ),
-                )
-                .child(look::hint("Or connect later in Settings › Accounts.", pal))
-                .into_any_element(),
+            Step::Accounts => accounts::view(&self.hosts, pal, cx),
             Step::Agents => div().child(self.agents.clone()).into_any_element(),
             Step::Done => div()
                 .flex()
@@ -313,7 +312,10 @@ impl Onboarding {
             .items_center()
             .gap_2()
             .mt_2()
-            .child(look::hint(steps::count(self.step, self.github), pal))
+            .child(look::hint(
+                steps::count(self.step, !self.hosts.is_empty()),
+                pal,
+            ))
             .child(div().flex_1())
             // Skip setup, and Next: not on the last step, which has its
             // own buttons.

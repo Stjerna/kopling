@@ -17,8 +17,9 @@ use std::rc::Rc;
 use gpui_kit::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::*;
 
-use super::data::Row;
+use super::data::{Row, shown_text};
 use super::{DiffPanel, ROW};
+use crate::graph::FileNode;
 use crate::keys::Close;
 use crate::theme::Palette;
 use crate::widgets::{icon_button, note as note_of, spot};
@@ -46,6 +47,25 @@ pub fn hits(rows: &[Row], query: &str) -> Vec<Hit> {
         })
         .flat_map(|(row, text)| {
             places(text, query, fold)
+                .into_iter()
+                .map(move |range| Hit { row, range })
+        })
+        .collect()
+}
+
+/// [`hits`] in a file's diff, before it has rows: the same places in the
+/// same order. `row` counts only its code lines.
+pub fn hits_in_diff(file: &FileNode, query: &str) -> Vec<Hit> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let fold = !query.chars().any(char::is_uppercase);
+    file.hunks
+        .iter()
+        .flat_map(|h| &h.lines)
+        .enumerate()
+        .flat_map(|(row, line)| {
+            places(&shown_text(&line.content), query, fold)
                 .into_iter()
                 .map(move |range| Hit { row, range })
         })
@@ -104,20 +124,21 @@ pub fn count(at: usize, n: usize, query: &str) -> String {
 
 /// The hits as the rows draw them: each row's, and the one you are on.
 #[derive(Debug, Default)]
-pub(super) struct Lit {
+pub(crate) struct Lit {
     pub by_row: HashMap<usize, Vec<Range<usize>>>,
     pub at: Option<Hit>,
 }
 
 impl Lit {
-    fn of(hits: &[Hit], at: usize) -> Lit {
+    /// `at`: which of them you are on, if any.
+    pub fn of(hits: &[Hit], at: Option<usize>) -> Lit {
         let mut by_row: HashMap<usize, Vec<Range<usize>>> = HashMap::new();
         for h in hits {
             by_row.entry(h.row).or_default().push(h.range.clone());
         }
         Lit {
             by_row,
-            at: hits.get(at).cloned(),
+            at: at.and_then(|at| hits.get(at)).cloned(),
         }
     }
 
@@ -213,7 +234,7 @@ impl DiffPanel {
         bar.rows = self.body.rows.clone();
         let hits = hits(&bar.rows, &bar.text);
         bar.at = first_from(&hits, top);
-        bar.lit = Rc::new(Lit::of(&hits, bar.at));
+        bar.lit = Rc::new(Lit::of(&hits, Some(bar.at)));
         bar.hits = Rc::new(hits);
         self.show_hit();
         cx.notify();
@@ -232,7 +253,7 @@ impl DiffPanel {
         bar.rows = self.body.rows.clone();
         let hits = hits(&bar.rows, &bar.text);
         bar.at = first_from(&hits, top);
-        bar.lit = Rc::new(Lit::of(&hits, bar.at));
+        bar.lit = Rc::new(Lit::of(&hits, Some(bar.at)));
         bar.hits = Rc::new(hits);
     }
 
@@ -242,7 +263,7 @@ impl DiffPanel {
             return;
         };
         bar.at = step(bar.at, bar.hits.len(), forward);
-        bar.lit = Rc::new(Lit::of(&bar.hits, bar.at));
+        bar.lit = Rc::new(Lit::of(&bar.hits, Some(bar.at)));
         self.show_hit();
         cx.notify();
     }
@@ -257,95 +278,153 @@ impl DiffPanel {
         else {
             return;
         };
-        self.scroll
-            .scroll_to_item_strict(self.above() + row, ScrollStrategy::Center);
+        self.show_row(row);
     }
 
     /// The diff's row at the top of the list: 0 while the sections show.
-    fn top_row(&self) -> usize {
+    pub(crate) fn top_row(&self) -> usize {
         // An offset is zero at the top, and goes down from there.
         let scrolled = -self.scroll.0.borrow().base_handle.offset().y.as_f32();
         let top = (scrolled / ROW).floor().max(0.0) as usize;
-        top.saturating_sub(self.above())
+        self.lines().row(top.saturating_sub(self.above()))
+    }
+
+    /// Scrolls row `row` to the middle of the list.
+    pub(crate) fn show_row(&self, row: usize) {
+        self.scroll
+            .scroll_to_item_strict(self.above() + self.lines().of(row), ScrollStrategy::Center);
+    }
+
+    /// The rows it shows, for the page to find in.
+    pub(crate) fn rows(&self) -> Rc<Vec<Row>> {
+        self.body.rows.clone()
+    }
+
+    /// The marks of the page's find bar.
+    pub(crate) fn set_lit(&mut self, lit: Option<Rc<Lit>>) {
+        self.lit = lit;
     }
 
     /// The bar, over the code, while it shows.
     pub(crate) fn find_bar(&self, pal: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let bar = self.find.as_ref()?;
-        let label = count(bar.at, bar.hits.len(), &bar.text);
-        let none = !bar.text.is_empty() && bar.hits.is_empty();
-        let button = |id: &'static str, icon: &'static str, note: &'static str| {
-            icon_button(id, icon, pal.muted, pal).tooltip(note_of(note, ""))
-        };
-        let el = div()
-            .id("find-in-file")
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            .px_3()
-            .py_1()
-            .border_b_1()
-            .border_color(pal.border)
-            .bg(pal.surface)
-            // Esc closes the bar, not the file.
-            .on_action(cx.listener(|this, _: &Close, window, cx| this.close_find(window, cx)))
-            // ↓ and ↑ step through the hits, not the cursor in the field.
-            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
-                this.find_step(true, cx);
-                cx.stop_propagation();
-            }))
-            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
-                this.find_step(false, cx);
-                cx.stop_propagation();
-            }))
-            .child(
-                svg()
-                    .path("icons/search.svg")
-                    .size(px(14.0))
-                    .flex_none()
-                    .text_color(pal.muted),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Input::new(&bar.query).appearance(false)),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .px_2()
-                    .text_size(px(12.0))
-                    .text_color(if none { pal.removed } else { pal.muted })
-                    .child(label),
-            )
-            .child(
-                button(
-                    "find-previous",
-                    "icons/chevron-up.svg",
-                    "Previous (Shift+Enter)",
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.find_step(false, cx))),
-            )
-            .child(
-                button("find-next", "icons/chevron-down.svg", "Next (Enter)")
-                    .on_click(cx.listener(|this, _, _, cx| this.find_step(true, cx))),
-            )
-            .child(
-                button("find-close", "icons/close.svg", "Close (Esc)")
-                    .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
-            );
-        Some(spot(el, "find-in-file").into_any_element())
+        let find = self.find.as_ref()?;
+        let label = count(find.at, find.hits.len(), &find.text);
+        let none = !find.text.is_empty() && find.hits.is_empty();
+        let panel = cx.entity().downgrade();
+        Some(bar(
+            &find.query,
+            label,
+            none,
+            pal,
+            Rc::new(move |ask, window, cx| {
+                let _ = panel.update(cx, |p, cx| match ask {
+                    Ask::Next => p.find_step(true, cx),
+                    Ask::Previous => p.find_step(false, cx),
+                    Ask::Close => p.close_find(window, cx),
+                });
+            }),
+        ))
     }
+}
+
+/// What the bar's keys and buttons ask for.
+#[derive(Clone, Copy)]
+pub(crate) enum Ask {
+    Next,
+    Previous,
+    Close,
+}
+
+/// Does what the bar asks for.
+pub(crate) type OnAsk = Rc<dyn Fn(Ask, &mut Window, &mut App)>;
+
+/// The bar: the field, `label` with the count, and its buttons. The
+/// label is red with no match (`none`).
+pub(crate) fn bar(
+    query: &Entity<InputState>,
+    label: String,
+    none: bool,
+    pal: Palette,
+    on: OnAsk,
+) -> AnyElement {
+    let button = |id: &'static str, icon: &'static str, note: &'static str, ask: Ask| {
+        let on = on.clone();
+        icon_button(id, icon, pal.muted, pal)
+            .tooltip(note_of(note, ""))
+            .on_click(move |_, window, cx| on(ask, window, cx))
+    };
+    let (close, down, up) = (on.clone(), on.clone(), on.clone());
+    let el = div()
+        .id("find-in-file")
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .px_3()
+        .py_1()
+        .border_b_1()
+        .border_color(pal.border)
+        .bg(pal.surface)
+        // Esc closes the bar, not the file.
+        .on_action(move |_: &Close, window, cx| close(Ask::Close, window, cx))
+        // ↓ and ↑ step through the hits, not the cursor in the field.
+        .capture_action(move |_: &MoveDown, window, cx| {
+            down(Ask::Next, window, cx);
+            cx.stop_propagation();
+        })
+        .capture_action(move |_: &MoveUp, window, cx| {
+            up(Ask::Previous, window, cx);
+            cx.stop_propagation();
+        })
+        .child(
+            svg()
+                .path("icons/search.svg")
+                .size(px(14.0))
+                .flex_none()
+                .text_color(pal.muted),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Input::new(query).appearance(false)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .px_2()
+                .text_size(px(12.0))
+                .text_color(if none { pal.removed } else { pal.muted })
+                .child(label),
+        )
+        .child(button(
+            "find-previous",
+            "icons/chevron-up.svg",
+            "Previous (Shift+Enter)",
+            Ask::Previous,
+        ))
+        .child(button(
+            "find-next",
+            "icons/chevron-down.svg",
+            "Next (Enter)",
+            Ask::Next,
+        ))
+        .child(button(
+            "find-close",
+            "icons/close.svg",
+            "Close (Esc)",
+            Ask::Close,
+        ));
+    spot(el, "find-in-file").into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
     use std::ops::Range;
 
-    use super::{Hit, Lit, count, first_from, hits, places, step};
-    use crate::diff::data::{Code, LineKind, Row};
+    use super::{Hit, Lit, count, first_from, hits, hits_in_diff, places, step};
+    use crate::diff::data::{Code, LineKind, Row, rows};
+    use crate::graph::{FileNode, Hunk, Line};
 
     fn code(text: &str) -> Row {
         Row::Code(Code {
@@ -355,6 +434,7 @@ mod tests {
             text: text.into(),
             source: text.into(),
             colors: Vec::new(),
+            changed: Vec::new(),
             quiet: false,
             hunk: 0,
         })
@@ -409,6 +489,35 @@ mod tests {
     }
 
     #[test]
+    fn a_diff_has_the_hits_its_rows_have() {
+        let line = |content: &str| Line {
+            kind: LineKind::Added,
+            old_no: None,
+            new_no: Some(1),
+            content: content.into(),
+        };
+        let hunk = |lines| Hunk {
+            old_start: 0,
+            old_lines: 0,
+            new_start: 1,
+            new_lines: 2,
+            lines,
+        };
+        let file = FileNode {
+            hunks: vec![
+                hunk(vec![line("\tgo(é, go)"), line("stop")]),
+                hunk(vec![line(&format!("{}go", "x".repeat(20_000))), line("Go")]),
+            ],
+            ..FileNode::default()
+        };
+        let ranges = |hits: Vec<Hit>| hits.into_iter().map(|h| h.range).collect::<Vec<_>>();
+        let of_rows = ranges(hits(&rows(&file), "go"));
+        assert_eq!(of_rows.len(), 3, "the very long line is cut");
+        assert_eq!(ranges(hits_in_diff(&file, "go")), of_rows);
+        assert!(hits_in_diff(&file, "").is_empty());
+    }
+
+    #[test]
     fn hits_do_not_overlap_and_keep_byte_places() {
         assert_eq!(places("aaaa", "aa", true), vec![0..2, 2..4]);
         // "é" is two bytes: the hit after it starts at byte 3.
@@ -460,7 +569,7 @@ mod tests {
                 range: 4..6,
             },
         ];
-        let lit = Lit::of(&found, 1);
+        let lit = Lit::of(&found, Some(1));
         assert_eq!(
             lit.on(1).collect::<Vec<_>>(),
             vec![(0..2, false), (4..6, true)]

@@ -5,18 +5,19 @@
 pub enum Step {
     Welcome,
     Look,
-    /// Only when the build has GitHub.
-    GitHub,
+    /// GitHub and GitLab. Only when the build has one of them.
+    Accounts,
     Agents,
     Done,
 }
 
-/// The steps, in order. GitHub's step is there only when `github`.
-pub fn steps(github: bool) -> Vec<Step> {
+/// The steps, in order. The accounts' step is there only when `hosts`: the
+/// build has a code host.
+pub fn steps(hosts: bool) -> Vec<Step> {
     [
         Some(Step::Welcome),
         Some(Step::Look),
-        github.then_some(Step::GitHub),
+        hosts.then_some(Step::Accounts),
         Some(Step::Agents),
         Some(Step::Done),
     ]
@@ -26,21 +27,21 @@ pub fn steps(github: bool) -> Vec<Step> {
 }
 
 /// The next step. `None` past the last, so the caller stays.
-pub fn next(step: Step, github: bool) -> Option<Step> {
-    steps(github).into_iter().skip_while(|s| *s != step).nth(1)
+pub fn next(step: Step, hosts: bool) -> Option<Step> {
+    steps(hosts).into_iter().skip_while(|s| *s != step).nth(1)
 }
 
 /// The step before. `None` before the first.
-pub fn back(step: Step, github: bool) -> Option<Step> {
-    let all = steps(github);
+pub fn back(step: Step, hosts: bool) -> Option<Step> {
+    let all = steps(hosts);
     let at = all.iter().position(|s| *s == step)?;
     if at == 0 { None } else { Some(all[at - 1]) }
 }
 
-/// Which step: `Step 2 of 5`, for a step, and whether GitHub shows.
-/// `Step {n} of {total}`, where {total} is 4 with no GitHub, 5 with.
-pub fn count(step: Step, github: bool) -> String {
-    let all = steps(github);
+/// Which step: `Step 2 of 5`, for a step, and whether the accounts show.
+/// `Step {n} of {total}`, where {total} is 4 with no accounts' step, 5 with.
+pub fn count(step: Step, hosts: bool) -> String {
+    let all = steps(hosts);
     let at = all.iter().position(|s| *s == step).unwrap_or(0);
     format!("Step {} of {}", at + 1, all.len())
 }
@@ -50,7 +51,7 @@ pub fn title(step: Step) -> &'static str {
     match step {
         Step::Welcome => "Welcome to kopling",
         Step::Look => "Look and editor",
-        Step::GitHub => "Connect to GitHub",
+        Step::Accounts => "Connect your accounts",
         Step::Agents => "Set up your agent",
         Step::Done => "You're set",
     }
@@ -63,12 +64,15 @@ mod tests {
     #[test]
     fn steps_are_in_order() {
         use Step::*;
-        assert_eq!(steps(true), [Welcome, Look, GitHub, Agents, Done].to_vec());
+        assert_eq!(
+            steps(true),
+            [Welcome, Look, Accounts, Agents, Done].to_vec()
+        );
         assert_eq!(steps(false), [Welcome, Look, Agents, Done].to_vec());
     }
 
     #[test]
-    fn skip_no_github() {
+    fn skips_the_accounts_with_no_host() {
         assert_eq!(next(Step::Look, false), Some(Step::Agents));
         assert_eq!(back(Step::Agents, false), Some(Step::Look));
         assert_eq!(next(Step::Done, true), None);
@@ -78,8 +82,8 @@ mod tests {
     fn back_and_next() {
         assert_eq!(next(Step::Welcome, true), Some(Step::Look));
         assert_eq!(back(Step::Welcome, true), None);
-        assert_eq!(next(Step::GitHub, true), Some(Step::Agents));
-        assert_eq!(back(Step::GitHub, true), Some(Step::Look));
+        assert_eq!(next(Step::Accounts, true), Some(Step::Agents));
+        assert_eq!(back(Step::Accounts, true), Some(Step::Look));
     }
 
     #[test]
@@ -98,7 +102,7 @@ mod tests {
     #[test]
     fn title_names_the_step() {
         assert_eq!(title(Step::Welcome), "Welcome to kopling");
-        assert_eq!(title(Step::GitHub), "Connect to GitHub");
+        assert_eq!(title(Step::Accounts), "Connect your accounts");
         assert_eq!(title(Step::Agents), "Set up your agent");
         assert_eq!(title(Step::Done), "You're set");
     }

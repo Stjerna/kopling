@@ -129,7 +129,7 @@ pub const SECTIONS: &[(Section, &str, &str, &[&str])] = &[
     (
         Section::Tutorial,
         "Tutorial",
-        "A guided tour on a demo project",
+        "A guided tour on a demo project, and the first-run setup",
         &[],
     ),
     (

@@ -163,6 +163,9 @@ pub struct Code {
     /// The colored stretches of `text`, as byte ranges: in order, apart
     /// from each other, and on character boundaries.
     pub colors: Vec<(Range<usize>, Syntax)>,
+    /// The parts of `text` that changed, when only parts of it did: see
+    /// `words.rs`.
+    pub changed: Vec<Range<usize>>,
     /// In a hunk that only moves, renames or reformats: it shows faded.
     pub quiet: bool,
     /// The hunk it is in, by its index in the file, for a quiet hunk
@@ -186,6 +189,7 @@ impl Code {
             text,
             source: content.to_string(),
             colors,
+            changed: Vec::new(),
             quiet: false,
             hunk: 0,
         }
@@ -232,6 +236,15 @@ fn columns_of(c: char) -> usize {
             | '\u{20000}'..='\u{3fffd}'
     );
     if wide { 2 } else { 1 }
+}
+
+/// The text of [`shown`] alone. Most lines show as they are.
+pub fn shown_text(content: &str) -> std::borrow::Cow<'_, str> {
+    let plain = content.len() <= MAX_CHARS && content.bytes().all(|b| (0x20..0x7f).contains(&b));
+    match plain {
+        true => content.into(),
+        false => shown(content, &[]).0.into(),
+    }
 }
 
 /// A line as it shows, and its colors as byte ranges of that text.
@@ -328,6 +341,7 @@ pub(crate) fn push_hunk(file: &FileNode, i: usize, rows: &mut Vec<Row>) {
     let moves = note.map_or(0, |n| n.moves.len());
     rows.extend((0..moves).map(|at| Row::Move { hunk: i, at }));
     let quiet = note.is_some_and(|n| n.kind != HunkKind::NewLogic);
+    let start = rows.len();
     rows.extend(hunk_rows(file, i).map(|mut row| {
         if let Row::Code(code) = &mut row {
             code.quiet = quiet;
@@ -335,6 +349,7 @@ pub(crate) fn push_hunk(file: &FileNode, i: usize, rows: &mut Vec<Row>) {
         }
         row
     }));
+    super::words::mark(&mut rows[start..]);
 }
 
 /// `rows` with no findings, while they are switched off.
@@ -472,7 +487,9 @@ pub fn whole_rows(lines: &[WholeLine], file: &FileNode) -> Vec<Row> {
         let old_start = hunk.old_start + u32::from(hunk.old_lines == 0);
         let new_start = hunk.new_start + u32::from(hunk.new_lines == 0);
         plain(&mut rows, &mut next, new_start.saturating_sub(1), ahead);
+        let start = rows.len();
         rows.extend(hunk_rows(file, i));
+        super::words::mark(&mut rows[start..]);
         next = next.max(new_start + hunk.new_lines);
         ahead = (old_start + hunk.old_lines) as i64 - (new_start + hunk.new_lines) as i64;
     }

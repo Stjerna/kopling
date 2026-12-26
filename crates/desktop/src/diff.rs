@@ -10,22 +10,24 @@ mod comments;
 pub mod data;
 mod draw;
 mod expand;
-mod find;
+pub(crate) mod find;
 mod header;
 mod line_menu;
 pub mod links;
 mod loading;
 pub mod notes;
 pub mod outside;
-mod scrolling;
+pub(crate) mod scrolling;
 pub mod sections;
 mod select;
 mod selecting;
+mod split;
 #[cfg(all(test, feature = "shot"))]
 mod tests;
 pub mod uses;
 mod uses_menu;
 mod visit;
+mod words;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -160,6 +162,43 @@ pub struct Embed {
     /// The slot of its first row in the page's list. The page moves it
     /// as the files above change.
     pub start: Rc<Cell<usize>>,
+    /// The page shows files side by side, and has the room for it.
+    pub split: Rc<Cell<bool>>,
+}
+
+/// How many lines `file`'s diff takes on the page, before its panel is
+/// made.
+pub fn estimate(file: &FileNode, split: bool) -> usize {
+    let rows = data::rows(file);
+    match split && two_sided(file) {
+        true => split::Lines::split(&rows).len(),
+        false => rows.len(),
+    }
+}
+
+/// Whether `file` has an old and a new side: not when it is new or
+/// deleted, where one half would be empty.
+fn two_sided(file: &FileNode) -> bool {
+    file.old_path.is_some()
+        && file.new_path.is_some()
+        && !matches!(file.status.as_str(), "added" | "deleted")
+}
+
+/// Rows, and the lines they show on.
+type LinesOf = (Rc<Vec<Row>>, Rc<split::Lines>);
+
+/// Where the halves are, side by side, from the list's left.
+#[derive(Clone, Copy)]
+struct Halves {
+    /// The blame column, left of both.
+    blame: Pixels,
+    /// How wide each half is.
+    width: Pixels,
+    /// How far its code is from a half's left: the number and the sign.
+    code: Pixels,
+    /// How much wider than its room the widest code is: how far both
+    /// halves scroll sideways.
+    over: Pixels,
 }
 
 /// One frame of the panel's rows, worked out once a frame: the page
@@ -167,14 +206,16 @@ pub struct Embed {
 pub struct Frame {
     look: draw::Look,
     rows: Rc<Vec<Row>>,
+    lines: Rc<split::Lines>,
+    halves: Option<Halves>,
     note: Option<SharedString>,
     above: usize,
 }
 
 impl Frame {
-    /// How many items it draws: its rows, or its note.
+    /// How many items it draws: its lines, or its note.
     pub fn count(&self) -> usize {
-        self.rows.len() + usize::from(self.note.is_some())
+        self.lines.len() + usize::from(self.note.is_some())
     }
 
     /// The row at `ix` in the list. `left` is how far the list scrolled
@@ -190,7 +231,15 @@ impl Frame {
                 .text_color(self.look.pal.muted)
                 .child(note.clone())
                 .into_any_element(),
-            _ => draw::item(ix, &self.rows, &self.look, left, width, first),
+            _ => {
+                let at = draw::At {
+                    ix,
+                    left,
+                    width,
+                    first,
+                };
+                draw::item(at, &self.rows, &self.lines, self.halves, &self.look)
+            }
         }
     }
 }
@@ -222,6 +271,10 @@ pub struct DiffPanel {
     peek: bool,
     blame: loading::BlameColumn,
     body: Body,
+    /// The lines the rows show on, and the rows they came from.
+    lines: std::cell::RefCell<Option<LinesOf>>,
+    /// A digit's width in the code font, as last drawn.
+    digit_w: Pixels,
     links: Links,
     sections: Rc<Sections>,
     /// How many characters fit on a section's row, the last it drew.
@@ -232,10 +285,8 @@ pub struct DiffPanel {
     flags: Vec<crate::summary::data::Flag>,
     notes: loading::Notes,
     scroll: UniformListScrollHandle,
-    /// A key's scroll on its way: what is left, when the last frame
-    /// moved it, and the offset that frame left. Any other move of the
-    /// file, like the wheel or a jump, ends it.
-    glide: Option<(crate::key_glide::KeyGlide, Instant, Point<Pixels>)>,
+    /// A key's scroll on its way. The Standard view's page has its own.
+    glide: scrolling::ListGlide,
     /// Loads the whole file. A newer one takes its place.
     loading: Option<Task<()>>,
     around: loading::Around,
@@ -261,6 +312,8 @@ pub struct DiffPanel {
     pressed_name: Option<line_menu::PressedName>,
     /// Find in the file, on ⌘F, while it shows.
     find: Option<find::FindBar>,
+    /// The marks of the page's own find bar, in the Standard view.
+    lit: Option<Rc<find::Lit>>,
     _model: Subscription,
 }
 
@@ -278,6 +331,8 @@ struct Picked {
     /// How far the code is from the row's left: the line numbers and
     /// the sign. And its font.
     code_left: Pixels,
+    /// The two halves, as last drawn side by side.
+    halves: Option<Halves>,
     mono: SharedString,
     /// Takes part in the window's selection: Ctrl+C copies the code,
     /// and a click elsewhere or Esc clears it.
@@ -296,11 +351,7 @@ impl DiffPanel {
         handle.copy_with(
             move |cx| {
                 me.upgrade()
-                    .and_then(|p| {
-                        let p = p.read(cx);
-                        let s = p.picked.selection?;
-                        Some(select::copied(&p.picked.rows, &s))
-                    })
+                    .map(|p| p.read(cx).selected_code())
                     .unwrap_or_default()
             },
             cx,
@@ -324,13 +375,15 @@ impl DiffPanel {
             peek: false,
             blame: Default::default(),
             body: Body::note(""),
+            lines: Default::default(),
+            digit_w: px(CODE_SIZE * 0.6),
             links: Links::default(),
             sections: Rc::default(),
             columns: 60,
             open: Rc::default(),
             flags: Vec::new(),
             scroll: UniformListScrollHandle::new(),
-            glide: None,
+            glide: Default::default(),
             loading: None,
             around: Default::default(),
             lit_hunk: None,
@@ -350,6 +403,7 @@ impl DiffPanel {
                 cleared: None,
                 dragging: false,
                 mouse: Point::default(),
+                halves: None,
                 code_left: px(0.0),
                 mono: SharedString::default(),
                 handle,
@@ -358,6 +412,7 @@ impl DiffPanel {
             uses: None,
             pressed_name: None,
             find: None,
+            lit: None,
             _model: observe,
         }
     }
@@ -402,16 +457,47 @@ impl DiffPanel {
         self.picked.selection.is_some() || self.picked.dragging
     }
 
-    /// How many rows it shows in the page's list.
-    pub fn count(&self) -> usize {
-        self.body.rows.len() + usize::from(self.body.note.is_some())
+    /// Its rows, as lines of the list: side by side when the page says
+    /// so and the file has two sides.
+    pub(crate) fn lines(&self) -> Rc<split::Lines> {
+        let split = self.embed.as_ref().is_some_and(|e| e.split.get())
+            && self.outside.file.is_none()
+            && self.file.as_deref().is_some_and(two_sided);
+        let rows = &self.body.rows;
+        if let Some((of, lines)) = &*self.lines.borrow()
+            && Rc::ptr_eq(of, rows)
+            && lines.is_split() == split
+        {
+            return lines.clone();
+        }
+        let lines = Rc::new(match split {
+            true => split::Lines::split(rows),
+            false => split::Lines::unified(rows),
+        });
+        *self.lines.borrow_mut() = Some((rows.clone(), lines.clone()));
+        lines
     }
 
-    /// Its widest row, by its index in the page's list, and how many
-    /// columns it takes.
-    pub fn widest(&self) -> Option<(usize, usize)> {
+    /// How many lines it shows in the page's list.
+    pub fn count(&self) -> usize {
+        self.lines().len() + usize::from(self.body.note.is_some())
+    }
+
+    /// Its widest line, by its index in the page's list, and how wide it
+    /// is, about.
+    pub fn widest(&self) -> Option<(usize, Pixels)> {
         let w = self.body.widest?;
-        Some((self.above() + w, self.body.rows.get(w)?.columns()))
+        let wide = match self.picked.halves {
+            Some(h) => h.blame + h.width * 2.0 + h.over,
+            None => self.picked.code_left + self.code_width(w),
+        };
+        Some((self.above() + self.lines().of(w), wide))
+    }
+
+    /// How wide the code of row `row` is, about, with the room after it.
+    fn code_width(&self, row: usize) -> Pixels {
+        let columns = self.body.rows.get(row).map_or(0, Row::columns);
+        self.digit_w * columns as f32 + px(SIDE_ROOM)
     }
 
     /// A new list for a new file. On the page the list is the page's.
@@ -710,6 +796,20 @@ impl DiffPanel {
         } else {
             px(0.0)
         };
+        self.digit_w = digit;
+        let lines = self.lines();
+        let halves = lines.is_split().then(|| {
+            let half = ((width - blame_w) / 2.0).max(px(0.0));
+            let code = number + px(SIGN_WIDTH);
+            let widest = self.body.widest.map_or(px(0.0), |w| self.code_width(w));
+            Halves {
+                blame: blame_w,
+                width: half,
+                code,
+                over: (widest - (half - code)).max(px(0.0)),
+            }
+        });
+        self.picked.halves = halves;
         self.picked.code_left = blame_w + number * numbers + px(SIGN_WIDTH);
         self.picked.mono = mono.clone();
         let above = self.above();
@@ -745,11 +845,17 @@ impl DiffPanel {
             notes_on: self.notes.on,
             selection: self.picked.selection,
             selection_bg: cx.theme().selection,
-            found: self.find.as_ref().map(|f| f.lit.clone()),
+            found: self
+                .find
+                .as_ref()
+                .map(|f| f.lit.clone())
+                .or_else(|| self.lit.clone()),
         };
         Some(Frame {
             look,
             rows: self.body.rows.clone(),
+            lines,
+            halves,
             note: self.body.note.clone(),
             above,
         })
@@ -778,10 +884,10 @@ impl Render for DiffPanel {
             .bg(pal.surface)
             .text_color(pal.text);
         let Some(file) = self.file.clone() else {
-            self.glide = None;
+            self.glide.stop();
             return root;
         };
-        self.glide_frame(window);
+        self.glide.frame(&self.scroll, window);
         let mono = cx.theme().mono_font_family.clone();
         let digit = self.digit(window, cx);
         let Some(frame) = self.prepare(window, cx) else {

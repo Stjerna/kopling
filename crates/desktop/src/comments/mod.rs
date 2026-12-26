@@ -20,6 +20,7 @@ pub mod rows;
 pub mod sent;
 pub mod time;
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -195,6 +196,29 @@ impl Model {
             .flat_map(|(_, list)| list)
             .filter(|t| t.root().scope == data::Scope::Change)
             .collect()
+    }
+
+    /// How many open threads each file has on the range shown, by its
+    /// path on the canvas: as its diff shows them.
+    pub fn open_threads(&self) -> HashMap<String, usize> {
+        let mut out = HashMap::new();
+        // Comments are on the whole range's lines.
+        if self.stepping() {
+            return out;
+        }
+        for t in self.comments.threads.iter().filter(|t| !t.resolved()) {
+            let (path, range) = (&t.root().path, &t.root().range);
+            if self.at(path).is_some_and(|at| at.range.label() == *range) {
+                *out.entry(path.clone()).or_default() += 1;
+            }
+        }
+        for t in self.github_panel_threads().iter().filter(|t| !t.resolved) {
+            if let Some(r) = self.repos.iter().find(|r| r.path == t.repo) {
+                let path = crate::repos::workspace::prefixed(&r.key, &t.root().path);
+                *out.entry(path).or_default() += 1;
+            }
+        }
+        out
     }
 
     /// The comments' threads as the panel lists them.

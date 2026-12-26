@@ -225,6 +225,11 @@ fn the_graph_reads_into_the_canvas_and_lays_out() {
 #[path = "../../desktop/src/diff/data.rs"]
 #[allow(dead_code)]
 mod desktop_diff;
+/// `data.rs` marks the changed words with it, and it uses `data.rs`.
+#[path = "../../desktop/src/diff/words.rs"]
+#[allow(dead_code)]
+mod words;
+use desktop_diff as data;
 /// The types the desktop app reads the server into. The app is not in
 /// this workspace, so its files are taken in as modules: the tests below
 /// read a real server's answers into them, and the files' own tests run
@@ -850,11 +855,13 @@ fn the_view_is_saved_in_the_settings_file() {
     let bad = server.post("/api/view", r#"{"group_by":"tree"}"#);
     assert_eq!(bad.status, 422);
     // The Standard view, its file order and the tree's width.
-    let body = r#"{"standard":true,"file_order":"reading","widths":{"tree":320}}"#;
+    let body =
+        r#"{"standard":true,"file_order":"reading","side_by_side":true,"widths":{"tree":320}}"#;
     assert_eq!(server.post("/api/view", body).status, 200);
     let view = server.get("/api/view").json();
     assert_eq!(view["standard"], true);
     assert_eq!(view["file_order"], "reading");
+    assert_eq!(view["side_by_side"], true);
     assert_eq!(view["widths"]["tree"], 320);
     assert_eq!(view["group_by"], "folder");
 }

@@ -291,13 +291,13 @@ pub const KEYS: &[Key] = &[
     key(
         "group-by",
         &["b"],
-        "Step through Flow, Folders and Diff",
+        "Step through Flow, Folders and Diff. In the Standard view: Unified or Side by side",
         || Box::new(GroupBy),
     ),
     key(
         "group-by-back",
         &["shift+b"],
-        "Step back through Flow, Folders and Diff",
+        "Step back through Flow, Folders and Diff. In the Standard view: Unified or Side by side",
         || Box::new(GroupByBack),
     ),
     key(
@@ -436,7 +436,7 @@ pub const KEYS: &[Key] = &[
         app(
             "find-in-file",
             &["ctrl+f"],
-            "Find text in the open file, like a name",
+            "Find text in the open file, like a name. In the Standard view: in every file",
             Scope::Tab,
             || Box::new(FindInFile),
         ),

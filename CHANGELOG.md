@@ -4,6 +4,47 @@ Each release lists what was added, changed or removed. The release
 script copies the section for the tag into the release notes, and
 stops if there is none.
 
+## v0.56.0
+
+### Added
+
+- **Side by side** in the Standard view: old code on the left, new code
+  on the right. Switch with **Unified | Side by side** in the top bar,
+  or press B. It keeps your pick.
+  - Selecting text takes one side only.
+  - New and deleted files stay in one column, and so does a narrow
+    window.
+- In a changed line, the words that changed stand out. Not when most of
+  the line changed.
+- More in the Standard view:
+  - ⌘F (Ctrl+F on Linux) finds text in every file, also in folded ones.
+  - **Fold all** and **Open all**, over the file tree.
+  - The tree and the file headers show how many open comments a file
+    has. The tree marks new, deleted and renamed files, and a renamed
+    file's header has its old name.
+  - A big file that starts folded says why, with a **Show diff** button.
+- **Settings › Tutorial › Run setup again** shows the first-run setup
+  once more.
+
+### Changed
+
+- The first-run setup shows who is logged in to GitHub and GitLab, with
+  a button to connect the ones that aren't. Before, it left GitLab out,
+  and offered to connect GitHub also when you were logged in.
+
+### Fixed
+
+- In the Standard view:
+  - J, K, Page Up and Page Down scroll when a folded file is at the
+    top, and no longer stop short where the next file starts.
+  - Clicking a folded file in the tree opens it.
+  - **← Back** goes to the line you left, also when you folded a file
+    in between.
+  - A file that ⌘+click opened from outside the change stays when the
+    list of changed files changes, like while an agent works.
+  - A file's code is as wide as its header, with one border around both.
+  - R folds a file that you opened by hand.
+
 ## v0.55.0
 
 ### Added

@@ -6,12 +6,79 @@ use super::*;
 /// Rows that flash, after a jump to them.
 #[derive(Default)]
 pub(super) struct Flash {
-    /// Which rows, by their index in the list, and which flash it is.
+    /// Which of the diff's rows, and which flash it is.
     pub(super) rows: Option<(Rc<HashSet<usize>>, usize)>,
     /// Counts the flashes, so a second one on the same rows shows.
     count: usize,
     /// Ends it once it faded.
     fading: Option<Task<()>>,
+}
+
+/// How far a page scrolls: the list's height, less two rows.
+pub(crate) fn page_of(scroll: &UniformListScrollHandle) -> f32 {
+    let height = scroll.0.borrow().base_handle.bounds().size.height;
+    (height.as_f32() - ROW * 2.0).max(STEP)
+}
+
+/// A key's scroll of a list, on its way. Any other move of the list,
+/// like the wheel or a jump, ends it.
+#[derive(Default)]
+pub(crate) struct ListGlide {
+    /// What is left, when the last frame moved it, and the offset that
+    /// frame left.
+    now: Option<(crate::key_glide::KeyGlide, Instant, Point<Pixels>)>,
+}
+
+impl ListGlide {
+    /// Adds `dy` pixels to go, down when more than zero. Pressed again on
+    /// the way, it goes on from where the glide was headed.
+    pub(crate) fn add(&mut self, scroll: &UniformListScrollHandle, dy: f32) {
+        let handle = scroll.0.borrow().base_handle.clone();
+        let (at, max) = (handle.offset(), handle.max_offset());
+        let (mut glide, last) = match self.now.take() {
+            Some((g, last, set)) if at == set => (g, last),
+            _ => (crate::key_glide::KeyGlide::default(), Instant::now()),
+        };
+        glide.add(dy);
+        // An offset is zero at the top, and goes down from there.
+        glide.keep_within(at.y.as_f32(), (at.y + max.y).as_f32());
+        self.now = Some((glide, last, at));
+    }
+
+    /// Moves the list on by a frame. Call it while drawing.
+    pub(crate) fn frame(&mut self, scroll: &UniformListScrollHandle, window: &mut Window) {
+        let Some((mut glide, last, set)) = self.now.take() else {
+            return;
+        };
+        let handle = scroll.0.borrow().base_handle.clone();
+        let (at, max) = (handle.offset(), handle.max_offset());
+        if at != set {
+            return;
+        }
+        let now = Instant::now();
+        let (by, done) = glide.step(now - last);
+        let to = point(at.x, (at.y - px(by)).clamp(-max.y, px(0.0)));
+        handle.set_offset(to);
+        // At an end, or the file got shorter: nowhere left to go.
+        if !done && to != at {
+            self.now = Some((glide, now, to));
+            window.request_animation_frame();
+        }
+    }
+
+    /// The rows above changed size, and the list went from offset `from`
+    /// to `to` to stay on the same row: the glide goes on from there.
+    pub(crate) fn shift(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
+        if let Some((_, _, set)) = &mut self.now
+            && *set == from
+        {
+            *set = to;
+        }
+    }
+
+    pub(super) fn stop(&mut self) {
+        self.now = None;
+    }
 }
 
 impl DiffPanel {
@@ -30,7 +97,7 @@ impl DiffPanel {
         // An offset is zero at the top, and goes down from there.
         let scrolled = -self.scroll.0.borrow().base_handle.offset().y.as_f32();
         let top = ((scrolled + ROW / 2.0) / ROW).floor().max(0.0) as usize;
-        let top = top.checked_sub(self.above())?;
+        let top = self.lines().row(top.checked_sub(self.above())?);
         self.body.rows.iter().skip(top).find_map(|row| match row {
             Row::Code(code) => Some(Anchor {
                 new_no: code.new_no,
@@ -66,7 +133,7 @@ impl DiffPanel {
             None => rows.len() - 1,
         };
         self.scroll
-            .scroll_to_item_strict(self.above() + at, ScrollStrategy::Top);
+            .scroll_to_item_strict(self.above() + self.lines().of(at), ScrollStrategy::Top);
     }
 
     /// Scrolls by `dx` and `dy` pixels.
@@ -82,49 +149,17 @@ impl DiffPanel {
     }
 
     /// Scrolls `dy` pixels down, or up when less than zero, gliding
-    /// there over a few frames. Pressed again on the way, it goes on from
-    /// where the glide was headed.
-    pub(crate) fn glide_by(&mut self, dy: f32, cx: &mut Context<Self>) {
-        let handle = self.scroll.0.borrow().base_handle.clone();
-        let (at, max) = (handle.offset(), handle.max_offset());
-        let (mut glide, last) = match self.glide.take() {
-            Some((g, last, set)) if at == set => (g, last),
-            _ => (crate::key_glide::KeyGlide::default(), Instant::now()),
-        };
-        glide.add(dy);
-        // An offset is zero at the top, and goes down from there.
-        glide.keep_within(at.y.as_f32(), (at.y + max.y).as_f32());
-        self.glide = Some((glide, last, at));
+    /// there over a few frames.
+    pub(super) fn glide_by(&mut self, dy: f32, cx: &mut Context<Self>) {
+        self.glide.add(&self.scroll, dy);
         // The frames go on from the draw this asks for: a frame can only
         // be asked for while drawing.
         cx.notify();
     }
 
-    /// Moves a key's glide on by a frame.
-    pub(crate) fn glide_frame(&mut self, window: &mut Window) {
-        let Some((mut glide, last, set)) = self.glide.take() else {
-            return;
-        };
-        let handle = self.scroll.0.borrow().base_handle.clone();
-        let (at, max) = (handle.offset(), handle.max_offset());
-        if at != set {
-            return;
-        }
-        let now = Instant::now();
-        let (by, done) = glide.step(now - last);
-        let to = point(at.x, (at.y - px(by)).clamp(-max.y, px(0.0)));
-        handle.set_offset(to);
-        // At an end, or the file got shorter: nowhere left to go.
-        if !done && to != at {
-            self.glide = Some((glide, now, to));
-            window.request_animation_frame();
-        }
-    }
-
-    /// How far a page scrolls: the panel's height, less two rows.
-    pub(crate) fn page(&self) -> f32 {
-        let height = self.scroll.0.borrow().base_handle.bounds().size.height;
-        (height.as_f32() - ROW * 2.0).max(STEP)
+    /// How far a page scrolls.
+    pub(super) fn page(&self) -> f32 {
+        page_of(&self.scroll)
     }
 
     pub(crate) fn set_following(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -136,17 +171,14 @@ impl DiffPanel {
 
     /// Scrolls the diff's rows `found` into the middle, and flashes them.
     pub(super) fn flash_rows(&mut self, found: Vec<usize>, cx: &mut Context<Self>) {
-        let above = self.above();
         let Some(&first) = found.first() else {
             return;
         };
+        let line = self.above() + self.lines().of(first);
         self.scroll
-            .scroll_to_item_strict(above + first, ScrollStrategy::Center);
+            .scroll_to_item_strict(line, ScrollStrategy::Center);
         self.flash.count += 1;
-        self.flash.rows = Some((
-            Rc::new(found.into_iter().map(|i| above + i).collect()),
-            self.flash.count,
-        ));
+        self.flash.rows = Some((Rc::new(found.into_iter().collect()), self.flash.count));
         // Gone once faded, so it doesn't flash again when scrolled back
         // into view.
         self.flash.fading = Some(cx.spawn(async move |this, cx| {

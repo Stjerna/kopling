@@ -388,6 +388,27 @@ pub fn clip<T: Copy>(colors: &[(Range<usize>, T)], range: Range<usize>) -> Vec<(
         .collect()
 }
 
+/// `layers` as stretches that don't overlap: where two do, the later
+/// layer has it. GPUI shows any one of two grounds on the same letters.
+pub fn on_top<T: Copy>(layers: Vec<Vec<(Range<usize>, T)>>) -> Vec<(Range<usize>, T)> {
+    let mut out: Vec<(Range<usize>, T)> = Vec::new();
+    for (r, t) in layers.into_iter().flatten() {
+        out = out
+            .into_iter()
+            .flat_map(|(o, u)| {
+                [
+                    (o.start..o.end.min(r.start), u),
+                    (o.start.max(r.end)..o.end, u),
+                ]
+            })
+            .filter(|(o, _)| o.start < o.end)
+            .collect();
+        out.push((r, t));
+    }
+    out.sort_by_key(|(r, _)| r.start);
+    out
+}
+
 /// A file that uses a symbol, and the lines where it does.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Caller {
@@ -1177,5 +1198,17 @@ mod tests {
         let deep = folder_hints(&["p/a/x.ts", "q/a/x.ts"]);
         assert_eq!(deep["p/a/x.ts"], "p/a/");
         assert_eq!(file_name("src/a/index.ts"), "index.ts");
+    }
+
+    #[test]
+    fn the_later_ground_is_on_top() {
+        // A match inside a changed word, and a selection over its end.
+        let layers = vec![vec![(2..9, 'c')], vec![(4..6, 'f')], vec![(5..12, 's')]];
+        assert_eq!(on_top(layers), [(2..4, 'c'), (4..5, 'f'), (5..12, 's')]);
+        // The same stretch: only the later one is left.
+        assert_eq!(
+            on_top(vec![vec![(0..3, 'c')], vec![(0..3, 'f')]]),
+            [(0..3, 'f')]
+        );
     }
 }
