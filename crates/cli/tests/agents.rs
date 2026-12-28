@@ -123,6 +123,35 @@ fn lists_the_agent_in_the_repo() {
     assert_eq!(agents.len(), 1, "{listed}");
     assert_eq!(agents[0]["pane"], "w1:p1", "{listed}");
     assert_eq!(agents[0]["kind"], "claude_code", "{listed}");
+    assert_eq!(agents[0]["elsewhere"], Value::Null, "{listed}");
+    assert_eq!(listed["unread"], json!([]), "{listed}");
+}
+
+#[test]
+fn an_agent_elsewhere_is_listed_and_takes_a_comment() {
+    let a = Agents::new();
+    let other = tempfile::tempdir().unwrap();
+    let other = other.path().canonicalize().unwrap();
+    fs::write(a.bin.join("cwd"), other.to_str().unwrap()).unwrap();
+    let listed = a.server.get(&a.at("/api/agents")).json();
+    assert_eq!(
+        listed["agents"][0]["elsewhere"],
+        other.to_str().unwrap(),
+        "{listed}"
+    );
+    let body = json!({
+        "to": {"host": "herdr", "pane": "w1:p1", "kind": "claude_code", "session": "s1",
+               "elsewhere": true},
+        "comment": line_comment("why b?"),
+    });
+    let sent = a
+        .server
+        .post(&a.at("/api/agents/send"), &body.to_string())
+        .json();
+    // Kept with the comment, and the prompt names the repo's folder.
+    assert_eq!(sent["sent_to"]["elsewhere"], true, "{sent}");
+    let typed = a.typed();
+    assert!(typed.contains(a.root.to_str().unwrap()), "{typed}");
 }
 
 #[test]

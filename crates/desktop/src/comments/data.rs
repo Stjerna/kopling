@@ -97,6 +97,9 @@ pub struct SentTo {
     pub kind: String,
     #[serde(default)]
     pub session: Option<String>,
+    /// The agent worked outside the repo.
+    #[serde(default)]
+    pub elsewhere: bool,
     pub at: String,
     /// The whole thread went with it.
     pub whole: bool,

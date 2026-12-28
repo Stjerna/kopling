@@ -12,7 +12,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 
 use crate::kind::Kind;
-use crate::run::run;
+use crate::run::{Refused, run};
 use crate::{Cx, Found, State, Terminal, fg};
 
 /// How long one `tmux` call may take.
@@ -51,7 +51,7 @@ pub(crate) fn panes(text: &str) -> Vec<Pane> {
 fn call(tmux: &Path, args: &[&str], input: Option<&str>) -> Result<String> {
     let out = run(tmux, args, input, LIMIT)?;
     if !out.ok {
-        bail!("tmux {}: {}", args[0], out.stderr.trim());
+        bail!(Refused(format!("tmux {}: {}", args[0], out.stderr.trim())));
     }
     Ok(out.stdout)
 }

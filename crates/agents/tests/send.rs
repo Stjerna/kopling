@@ -181,7 +181,7 @@ fn herdr_types_it_itself() {
 }
 
 #[test]
-fn the_list_has_the_repos_agents_only() {
+fn the_list_says_which_agents_are_elsewhere() {
     let f = Fake::new();
     let hosts = f.herdr();
     f.state("idle");
@@ -198,10 +198,39 @@ fn the_list_has_the_repos_agents_only() {
         ("w1:p1", Some("s1"))
     );
     assert_eq!(agents[0].worktree, None);
-    // Somewhere else: it isn't.
+    assert_eq!(agents[0].elsewhere, None);
+    // Somewhere else: it's listed too, with its folder.
     let other = tempfile::tempdir().unwrap();
     fs::write(f.path("cwd"), other.path().to_str().unwrap()).unwrap();
-    assert!(hosts.list(repo.path()).0.is_empty());
+    let (agents, _) = hosts.list(repo.path());
+    assert_eq!(agents.len(), 1);
+    assert_eq!(
+        agents[0].elsewhere,
+        Some(other.path().canonicalize().unwrap())
+    );
+}
+
+#[test]
+fn a_terminal_that_is_off_is_not_one_that_failed() {
+    let f = Fake::new();
+    let repo = tempfile::tempdir().unwrap();
+    let off = |body: &str| {
+        let hosts = Hosts {
+            tmux: Some(f.script("tmux", body)),
+            home: f.path("home"),
+            ..Default::default()
+        };
+        let (agents, down) = hosts.list(repo.path());
+        assert!(agents.is_empty());
+        assert_eq!(down.len(), 1, "{down:?}");
+        assert_eq!(down[0].host, Host::Tmux);
+        down[0].off
+    };
+    assert!(off(
+        "echo 'no server running on /tmp/tmux-1/default' >&2; exit 1\n"
+    ));
+    // It never answers: it may have agents.
+    assert!(!off("exec sleep 60\n"));
 }
 
 /// A tmux server of its own, with `claude` in a pane: a script that

@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::kind::Kind;
-use crate::run::run;
+use crate::run::{Refused, run};
 use crate::{Cx, Found, State, Terminal, fg};
 
 /// How long one `wezterm cli` call may take.
@@ -79,7 +79,11 @@ impl WezTerm<'_> {
         all.extend_from_slice(args);
         let out = run(self.0, &all, input, LIMIT)?;
         if !out.ok {
-            bail!("wezterm cli {}: {}", args[0], out.stderr.trim());
+            bail!(Refused(format!(
+                "wezterm cli {}: {}",
+                args[0],
+                out.stderr.trim()
+            )));
         }
         Ok(out.stdout)
     }

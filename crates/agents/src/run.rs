@@ -16,6 +16,20 @@ pub struct Output {
     pub stderr: String,
 }
 
+/// The command ran, and ended with an error: most often its terminal
+/// isn't running. Anything else, like no answer in time, is a real
+/// failure.
+#[derive(Debug)]
+pub struct Refused(pub String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
 /// Runs `program` with `args`, writes `input` to it, and waits up to
 /// `limit`. Past that it's killed, and it's an error.
 pub fn run(program: &Path, args: &[&str], input: Option<&str>, limit: Duration) -> Result<Output> {

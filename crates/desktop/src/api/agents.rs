@@ -10,7 +10,7 @@ use crate::comments::data::Comment;
 use crate::graph::DiffRange;
 use crate::server::Server;
 
-/// The agents working in the repo, and whether a terminal kopling knows
+/// The agents on this computer, the repo's own first, and whether a terminal kopling knows
 /// is here.
 pub fn list(server: &Server, repo: &str) -> Result<Listed> {
     server.get("/api/agents", Some(repo), "")

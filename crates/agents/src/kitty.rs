@@ -14,7 +14,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
 use crate::kind::Kind;
-use crate::run::run;
+use crate::run::{Refused, run};
 use crate::{Cx, Found, State, Terminal};
 
 /// How long one `kitty @` call may take.
@@ -152,7 +152,11 @@ impl Kitty<'_> {
         all.extend_from_slice(args);
         let out = run(self.0, &all, input, LIMIT)?;
         if !out.ok {
-            bail!("kitty @ {}: {}", args[0], out.stderr.trim());
+            bail!(Refused(format!(
+                "kitty @ {}: {}",
+                args[0],
+                out.stderr.trim()
+            )));
         }
         Ok(out.stdout)
     }
@@ -161,12 +165,19 @@ impl Kitty<'_> {
 impl Terminal for Kitty<'_> {
     fn list(&self, cx: &Cx) -> Result<Vec<Found>> {
         let mut found = Vec::new();
+        let mut failed = None;
         for to in addresses() {
-            if let Ok(json) = self.call(to.as_deref(), &["ls"], None) {
-                found.extend(parse(&json, to.as_deref(), cx)?);
+            match self.call(to.as_deref(), &["ls"], None) {
+                Ok(json) => found.extend(parse(&json, to.as_deref(), cx)?),
+                // No kitty at that address.
+                Err(e) if e.is::<Refused>() => {}
+                Err(e) => failed = Some(e),
             }
         }
-        Ok(found)
+        match failed {
+            Some(e) if found.is_empty() => Err(e),
+            _ => Ok(found),
+        }
     }
 
     /// The agent in `pane`, waiting for you when its screen asks

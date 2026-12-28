@@ -11,8 +11,15 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-/// A host that isn't there, or didn't answer, and why.
-type HostError = (Host, String);
+/// A host that gave no agents, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Down {
+    pub host: Host,
+    pub why: String,
+    /// It most likely isn't running, so it has no agents. Else it failed
+    /// to answer, and may have some.
+    pub off: bool,
+}
 
 pub mod answer;
 pub mod commands;
@@ -154,7 +161,7 @@ pub(crate) struct Found {
     pub title: Option<String>,
 }
 
-/// An agent in a pane, working in a repo.
+/// An agent in a pane, as seen from a repo.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Agent {
     pub host: Host,
@@ -165,6 +172,9 @@ pub struct Agent {
     pub cwd: PathBuf,
     /// The worktree it runs in, when it's another one of the repo.
     pub worktree: Option<PathBuf>,
+    /// The folder it works in, when that isn't in the repo: the other
+    /// repo's, or its own when it's in none.
+    pub elsewhere: Option<PathBuf>,
     pub state: State,
     /// Its session, when it can be found.
     pub session: Option<String>,
@@ -272,7 +282,7 @@ impl Hosts {
 
     /// Every agent on this computer, by host. A host that isn't there,
     /// or doesn't answer, has none: it's in the second list, with why.
-    fn everyone(&self) -> (Vec<(Host, Found)>, Vec<HostError>) {
+    fn everyone(&self) -> (Vec<(Host, Found)>, Vec<Down>) {
         let commands = &Commands::load();
         let cx = &Cx {
             home: &self.home,
@@ -301,55 +311,61 @@ impl Hosts {
         for (host, result) in results {
             match result {
                 Ok(list) => found.extend(list.into_iter().map(|f| (host, f))),
-                Err(e) => errors.push((host, format!("{e:#}"))),
+                Err(e) => errors.push(Down {
+                    host,
+                    why: format!("{e:#}"),
+                    off: e.is::<run::Refused>(),
+                }),
             }
         }
         (found, errors)
     }
 
-    /// The agents working in `repo`, or in another worktree of it. And
-    /// the hosts that failed to answer, like a terminal that isn't
-    /// running, with why.
-    pub fn list(&self, repo: &Path) -> (Vec<Agent>, Vec<(Host, String)>) {
+    /// Every agent on this computer: the ones in `repo` first, then in its
+    /// other worktrees, then elsewhere. And the hosts that gave none,
+    /// like a terminal that isn't running, with why.
+    pub fn list(&self, repo: &Path) -> (Vec<Agent>, Vec<Down>) {
         let (found, errors) = self.everyone();
-        let Some(home) = RepoHome::of(repo) else {
-            return (Vec::new(), errors);
-        };
+        let home = RepoHome::of(repo);
         let mut cache = HashMap::new();
         let mut agents: Vec<Agent> = found
             .into_iter()
-            .filter_map(|(host, f)| {
-                let worktree = cache
+            .map(|(host, f)| {
+                let place = cache
                     .entry(f.cwd.clone())
-                    .or_insert_with(|| home.place(&f.cwd))
-                    .clone()?;
-                Some(Agent {
+                    .or_insert_with(|| place(home.as_ref(), &f.cwd))
+                    .clone();
+                let (worktree, elsewhere) = match place {
+                    Place::Here => (None, None),
+                    Place::Worktree(dir) => (Some(dir), None),
+                    Place::Elsewhere(dir) => (None, Some(dir)),
+                };
+                Agent {
                     host,
                     pane: f.pane,
                     kind: f.kind,
                     cwd: f.cwd,
                     worktree,
+                    elsewhere,
                     state: f.state,
                     session: f.session,
                     title: f.title,
-                })
+                }
             })
             .collect();
         // A terminal can run inside another's pane, like Herdr in Rex:
         // then the outer one sees the inner one, not the agent, so
         // nothing shows twice. Same repo first, then by pane.
         agents.sort_by(|a, b| {
-            (a.worktree.is_some(), a.host as u8, &a.pane).cmp(&(
-                b.worktree.is_some(),
-                b.host as u8,
-                &b.pane,
-            ))
+            let near = |a: &Agent| (a.elsewhere.is_some(), a.worktree.is_some(), a.host as u8);
+            (near(a), &a.pane).cmp(&(near(b), &b.pane))
         });
         (agents, errors)
     }
 
     /// The agent in one pane, as it is now. `None` when the pane is gone
-    /// or runs no agent.
+    /// or runs no agent. It doesn't say where it is from a repo:
+    /// `worktree` and `elsewhere` are `None`.
     pub fn get(&self, host: Host, pane: &str) -> Option<Agent> {
         let terminal = self.terminal(host)?;
         let commands = Commands::load();
@@ -364,6 +380,7 @@ impl Hosts {
             kind: found.kind,
             cwd: found.cwd,
             worktree: None,
+            elsewhere: None,
             state: found.state,
             session: found.session,
             title: found.title,
@@ -479,6 +496,33 @@ pub fn state_words(state: State) -> &'static str {
     }
 }
 
+/// Where a folder is, from a repo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Place {
+    /// In the same worktree.
+    Here,
+    /// In another worktree of the repo, at this path.
+    Worktree(PathBuf),
+    /// Outside the repo: the other repo's folder, or the folder itself
+    /// when it's in none.
+    Elsewhere(PathBuf),
+}
+
+fn place(home: Option<&RepoHome>, dir: &Path) -> Place {
+    let its = RepoHome::of(dir);
+    match (home, its) {
+        (Some(home), Some(its)) if its.common == home.common => {
+            if its.workdir == home.workdir {
+                Place::Here
+            } else {
+                Place::Worktree(its.workdir)
+            }
+        }
+        (_, Some(its)) => Place::Elsewhere(its.workdir),
+        (_, None) => Place::Elsewhere(canonical(dir)),
+    }
+}
+
 /// A repo, to tell whether a folder is in it, or in another of its
 /// worktrees.
 struct RepoHome {
@@ -493,17 +537,6 @@ impl RepoHome {
             common: canonical(r.commondir()),
             workdir: canonical(r.workdir()?),
         })
-    }
-
-    /// `Some(None)` in this worktree, `Some(Some(dir))` in another of the
-    /// repo's, `None` outside it.
-    fn place(&self, dir: &Path) -> Option<Option<PathBuf>> {
-        let r = git2::Repository::discover(dir).ok()?;
-        if canonical(r.commondir()) != self.common {
-            return None;
-        }
-        let workdir = canonical(r.workdir()?);
-        Some((workdir != self.workdir).then_some(workdir))
     }
 }
 
@@ -581,7 +614,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_is_in_the_repo_its_worktree_or_neither() {
+    fn a_folder_is_in_the_repo_its_worktree_or_elsewhere() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("app");
         std::fs::create_dir_all(repo.join("src")).unwrap();
@@ -593,12 +626,18 @@ mod tests {
         std::fs::create_dir_all(&elsewhere).unwrap();
         git(&elsewhere, &["init", "-q"]);
 
-        let home = RepoHome::of(&repo).unwrap();
-        assert_eq!(home.place(&repo), Some(None));
-        assert_eq!(home.place(&repo.join("src")), Some(None));
-        assert_eq!(home.place(&other), Some(Some(canonical(&other))));
-        assert_eq!(home.place(&elsewhere), None);
-        assert_eq!(home.place(dir.path()), None);
+        let inside = elsewhere.join("src");
+        std::fs::create_dir_all(&inside).unwrap();
+
+        let home = RepoHome::of(&repo);
+        let at = |dir: &Path| place(home.as_ref(), dir);
+        assert_eq!(at(&repo), Place::Here);
+        assert_eq!(at(&repo.join("src")), Place::Here);
+        assert_eq!(at(&other), Place::Worktree(canonical(&other)));
+        // Another repo goes by its own folder, not the one inside it.
+        assert_eq!(at(&inside), Place::Elsewhere(canonical(&elsewhere)));
+        // In no repo.
+        assert_eq!(at(dir.path()), Place::Elsewhere(canonical(dir.path())));
     }
 
     #[test]

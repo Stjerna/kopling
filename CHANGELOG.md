@@ -4,6 +4,16 @@ Each release lists what was added, changed or removed. The release
 script copies the section for the tag into the release notes, and
 stops if there is none.
 
+## v0.60.0
+
+### Changed
+
+- The list to choose where comments go shows every open agent session,
+  not only those in the repo. The repo's own come first, and one from
+  elsewhere shows its folder.
+- When a terminal doesn't answer, that list says so, like **Couldn't
+  read tmux**.
+
 ## v0.59.1
 
 ### Fixed

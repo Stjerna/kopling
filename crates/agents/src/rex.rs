@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use crate::commands::Commands;
 use crate::kind::Kind;
-use crate::run::run;
+use crate::run::{Refused, run};
 use crate::{Cx, Found, State, Terminal};
 
 /// How long one `rex` call may take.
@@ -181,7 +181,11 @@ fn call(rex: &Path, args: &[&str]) -> Result<String> {
     all.extend_from_slice(args);
     let out = run(rex, &all, None, LIMIT)?;
     if !out.ok {
-        bail!("rex {}: {}", args.join(" "), out.stderr.trim());
+        bail!(Refused(format!(
+            "rex {}: {}",
+            args.join(" "),
+            out.stderr.trim()
+        )));
     }
     Ok(out.stdout)
 }
@@ -190,10 +194,10 @@ fn call(rex: &Path, args: &[&str]) -> Result<String> {
 pub(crate) fn list(rex: &Path, home: &Path, commands: &Commands) -> Result<Vec<Found>> {
     let mut panes = Vec::new();
     for session in session_ids(&call(rex, &["ls", "--json"])?)? {
-        panes.extend(terminals(&call(
-            rex,
-            &["block", "ls", "-s", &session, "--json"],
-        )?)?);
+        // Rex runs, as it just answered: an error here is a real one.
+        let blocks = call(rex, &["block", "ls", "-s", &session, "--json"])
+            .map_err(|e| anyhow::anyhow!("{e:#}"))?;
+        panes.extend(terminals(&blocks)?);
     }
     let found = std::thread::scope(|s| {
         let asks: Vec<_> = panes

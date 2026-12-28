@@ -16,6 +16,8 @@
 
 pub mod data;
 pub mod picker;
+#[cfg(all(test, feature = "shot"))]
+mod tests_ui;
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -614,6 +616,7 @@ mod tests {
             pane: id.into(),
             kind: Kind::ClaudeCode,
             session: None,
+            elsewhere: false,
         }
     }
 

@@ -242,6 +242,7 @@ mod tests {
             pane: pane.into(),
             kind: "claude_code".into(),
             session: session.map(str::to_string),
+            elsewhere: false,
             at: "2026-11-29T12:00:00Z".into(),
             whole: true,
             prompt: String::new(),

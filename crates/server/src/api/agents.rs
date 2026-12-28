@@ -1,5 +1,5 @@
 //! Comments to agents in terminals, under `/api/agents`: which agents
-//! run in the repo, sending a comment to one, or asking one for a
+//! run on this computer, sending a comment to one, or asking one for a
 //! summary, and following what it does with it. The desktop app keeps
 //! which agent a tab talks to.
 
@@ -32,12 +32,16 @@ pub(super) struct Listed {
     hosts: Vec<Host>,
     /// The agents installed here, to open a new session of.
     kinds: Vec<Kind>,
+    /// Every agent, the repo's own first.
     agents: Vec<Agent>,
+    /// Hosts that run but didn't answer: they may have more agents.
+    unread: Vec<Host>,
 }
 
 /// How to keep a comment once it's sent.
 type Keep = Box<dyn FnOnce(SentTo) -> Result<Comment>>;
-/// The agents working in the repo, in the terminals here.
+
+/// The agents in the terminals here, the repo's own first.
 pub(super) async fn list(
     State(state): State<Arc<AppState>>,
     Query(at): Query<RepoQuery>,
@@ -47,18 +51,23 @@ pub(super) async fn list(
             let (open, _) = state.open(&at.repo)?;
             let hosts = &state.agents.hosts;
             let (agents, down) = hosts.list(&open.root);
-            for (host, why) in &down {
-                kopling_log::debug!("{} gave no agents: {why}", host.name());
+            for d in &down {
+                if d.off {
+                    kopling_log::debug!("{} gave no agents: {}", d.host.name(), d.why);
+                } else {
+                    kopling_log::warn!("couldn't read {}'s agents: {}", d.host.name(), d.why);
+                }
             }
             Ok(Listed {
                 available: hosts.any(),
                 hosts: hosts
                     .here()
                     .into_iter()
-                    .filter(|h| !down.iter().any(|(d, _)| d == h))
+                    .filter(|h| !down.iter().any(|d| d.host == *h))
                     .collect(),
                 kinds: Hosts::installed(),
                 agents,
+                unread: down.iter().filter(|d| !d.off).map(|d| d.host).collect(),
             })
         })
         .await,
@@ -73,6 +82,9 @@ pub(super) struct Target {
     pane: String,
     kind: Kind,
     session: Option<String>,
+    /// It works outside the repo.
+    #[serde(default)]
+    elsewhere: bool,
 }
 
 /// What you wrote.
@@ -255,6 +267,7 @@ pub(super) async fn send(
                 pane: to.pane.clone(),
                 kind: kind_name(agent.kind).to_string(),
                 session: session.clone(),
+                elsewhere: to.elsewhere,
                 at: kopling_comments::time::now(),
                 whole,
                 prompt: text.clone(),

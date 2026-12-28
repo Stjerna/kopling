@@ -86,7 +86,7 @@ impl State {
     }
 }
 
-/// An agent in a pane, in the repo.
+/// An agent in a pane.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Agent {
     pub host: Host,
@@ -95,6 +95,9 @@ pub struct Agent {
     pub cwd: String,
     /// Another worktree of the repo, when it runs in one.
     pub worktree: Option<String>,
+    /// The folder it works in, when that isn't in the repo.
+    #[serde(default)]
+    pub elsewhere: Option<String>,
     pub state: State,
     pub session: Option<String>,
     /// What the session is about, from its pane's title.
@@ -111,7 +114,11 @@ pub struct Listed {
     /// The agents installed here, to open a new session of.
     #[serde(default)]
     pub kinds: Vec<Kind>,
+    /// Every agent on this computer, the repo's own first.
     pub agents: Vec<Agent>,
+    /// Terminals that run but didn't answer: they may have more.
+    #[serde(default)]
+    pub unread: Vec<Host>,
 }
 
 /// The agent a tab's comments go to.
@@ -121,6 +128,10 @@ pub struct Connection {
     pub pane: String,
     pub kind: Kind,
     pub session: Option<String>,
+    /// It works outside the repo. It can't open again from here: an
+    /// agent finds a session only in the folder it began in.
+    #[serde(default)]
+    pub elsewhere: bool,
 }
 
 impl Connection {
@@ -130,6 +141,7 @@ impl Connection {
             pane: agent.pane.clone(),
             kind: agent.kind,
             session: agent.session.clone(),
+            elsewhere: agent.elsewhere.is_some(),
         }
     }
 
@@ -141,6 +153,7 @@ impl Connection {
             pane: to.pane.clone(),
             kind: serde_json::from_value(word(&to.kind)).ok()?,
             session: to.session.clone(),
+            elsewhere: to.elsewhere,
         })
     }
 
@@ -157,6 +170,7 @@ impl Connection {
             pane: String::new(),
             kind,
             session: None,
+            elsewhere: false,
         }
     }
 
@@ -178,9 +192,12 @@ impl Connection {
     }
 }
 
-/// The agent in the pane a tab was opened from, if one runs there.
+/// The agent in the pane a tab was opened from, if one runs there, in
+/// the repo. One elsewhere is only ever yours to choose.
 pub fn in_pane<'a>(agents: &'a [Agent], host: Host, pane: &str) -> Option<&'a Agent> {
-    agents.iter().find(|a| a.host == host && a.pane == pane)
+    agents
+        .iter()
+        .find(|a| a.host == host && a.pane == pane && a.elsewhere.is_none())
 }
 
 /// Where a send is, as `/api/agents/sends` says.
@@ -307,6 +324,7 @@ mod tests {
             pane: pane.into(),
             kind: Kind::ClaudeCode,
             session: Some("s1".into()),
+            elsewhere: false,
         }
     }
 
@@ -337,13 +355,17 @@ mod tests {
         let l: Listed = serde_json::from_str(
             r#"{"available":true,"hosts":["rex","herdr"],"agents":[
             {"host":"rex","pane":"block:1","kind":"codex","cwd":"/r","worktree":null,"state":"idle","session":null},
-            {"host":"rex","pane":"block:2","kind":"claude_code","cwd":"/r","worktree":null,"state":"working","session":"s2"}]}"#,
+            {"host":"rex","pane":"block:2","kind":"claude_code","cwd":"/r","worktree":null,"state":"working","session":"s2"},
+            {"host":"rex","pane":"block:4","kind":"codex","cwd":"/lib","worktree":null,"elsewhere":"/lib","state":"idle","session":null}]}"#,
         )
         .unwrap();
         let found = in_pane(&l.agents, Host::Rex, "block:2").unwrap();
         assert_eq!(found.kind, Kind::ClaudeCode);
         // A busy agent still connects: the comment waits its turn.
         assert_eq!(Connection::of(found).session.as_deref(), Some("s2"));
+        // An agent in another repo doesn't connect by itself.
+        assert!(in_pane(&l.agents, Host::Rex, "block:4").is_none());
+        assert!(Connection::of(&l.agents[2]).elsewhere);
         // A shell, or another host's pane of that name: none.
         assert!(in_pane(&l.agents, Host::Rex, "block:3").is_none());
         assert!(in_pane(&l.agents, Host::Herdr, "block:2").is_none());
@@ -385,6 +407,7 @@ mod tests {
             pane: "w1:p3".into(),
             kind: "claude_code".into(),
             session: Some("s1".into()),
+            elsewhere: false,
             at: String::new(),
             whole: true,
             prompt: String::new(),
@@ -417,6 +440,7 @@ mod tests {
             kind: Kind::ClaudeCode,
             cwd: "/r".into(),
             worktree: None,
+            elsewhere: None,
             state: State::Idle,
             session: Some("s1".into()),
             title: None,

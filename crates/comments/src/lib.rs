@@ -95,6 +95,9 @@ pub struct SentTo {
     /// The agent's session, when it was known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// The agent worked outside the repo.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub elsewhere: bool,
     /// Like `2026-11-29T12:00:00Z`.
     pub at: String,
     /// The whole thread went with it, as the session didn't have it.

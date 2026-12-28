@@ -1,12 +1,12 @@
-//! The dialog to choose where a tab's comments go: an agent session in
-//! the repo, in a terminal, or a new one. For the summary's comments,
-//! **Same as comments** comes first.
+//! The dialog to choose where a tab's comments go: an open agent session
+//! in any terminal here, the repo's own first, or a new one. For the
+//! summary's comments, **Same as comments** comes first.
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::For;
-use super::data::{Agent, Connection, Kind};
+use super::data::{Agent, Connection, Kind, Listed};
 use crate::repo::model::Model;
 use crate::settings::look::{Look, button};
 use crate::theme::Palette;
@@ -39,6 +39,9 @@ fn agent_row(model: &Entity<Model>, i: usize, a: &Agent, chosen: bool, pal: Pale
     let mut parts: Vec<String> = Vec::new();
     if !a.state.free() {
         parts.push(a.state.words().to_string());
+    }
+    if let Some(dir) = &a.elsewhere {
+        parts.push(format!("in {}", folder(dir)));
     }
     parts.extend(a.title.clone());
     parts.push(short_pane(&a.pane).to_string());
@@ -101,6 +104,19 @@ fn heading(text: &'static str, pal: Palette) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(pal.muted)
         .child(text)
+}
+
+/// What to say when the list isn't all there: a terminal didn't answer,
+/// or no session is open.
+fn none_or_unread(listed: &Listed) -> Option<String> {
+    if !listed.unread.is_empty() {
+        let names: Vec<_> = listed.unread.iter().map(|h| h.name()).collect();
+        return Some(format!("Couldn't read {}.", names.join(", ")));
+    }
+    listed
+        .agents
+        .is_empty()
+        .then(|| "No open sessions".to_string())
 }
 
 /// The dialog, while it shows.
@@ -171,7 +187,7 @@ pub fn dialog_of(
         ));
     }
 
-    body = body.child(heading("Sessions in this repo", pal));
+    body = body.child(heading("Open sessions", pal));
     let mut gone = now.clone();
     match &p.listed {
         None => {
@@ -185,13 +201,8 @@ pub fn dialog_of(
         // Couldn't read the list: it's in the log.
         Some(Err(())) => {}
         Some(Ok(listed)) => {
-            if listed.agents.is_empty() {
-                body = body.child(
-                    div()
-                        .text_size(px(13.0))
-                        .text_color(pal.muted)
-                        .child("No agent runs in this repo. Open a new session below."),
-                );
+            if let Some(words) = none_or_unread(listed) {
+                body = body.child(div().text_size(px(13.0)).text_color(pal.muted).child(words));
             }
             // Many sessions scroll in their own list, so New session
             // stays in view.
@@ -215,6 +226,7 @@ pub fn dialog_of(
     // The session it talked to is gone: open it again.
     let resume = gone
         .filter(|_| matches!(p.listed, Some(Ok(_))))
+        .filter(|c| !c.elsewhere)
         .and_then(|c| Some((c.kind, c.session.clone()?, c.host)))
         .filter(|(k, _, h)| k.resumes() && hosts.contains(h));
     if let Some((kind, session, host)) = resume {
@@ -363,7 +375,19 @@ pub fn dialog_of(
 
 #[cfg(test)]
 mod tests {
-    use super::{folder, short_pane};
+    use super::super::data::{Host, Listed};
+    use super::{folder, none_or_unread, short_pane};
+
+    #[test]
+    fn an_empty_list_says_so_only_when_all_was_read() {
+        let mut l = Listed::default();
+        assert_eq!(none_or_unread(&l).as_deref(), Some("No open sessions"));
+        l.unread = vec![Host::Tmux, Host::Rex];
+        assert_eq!(
+            none_or_unread(&l).as_deref(),
+            Some("Couldn't read tmux, Rex.")
+        );
+    }
 
     #[test]
     fn panes_show_their_end() {

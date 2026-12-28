@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::kind::Kind;
-use crate::run::run;
+use crate::run::{Refused, run};
 use crate::{Cx, Found, State, Terminal};
 
 /// How long listing may take.
@@ -54,7 +54,9 @@ struct Session {
 fn result(json: &str) -> Result<Value> {
     let v: Value = serde_json::from_str(json).context("herdr's answer isn't JSON")?;
     if let Some(e) = v.get("error") {
-        bail!("{}", e["message"].as_str().unwrap_or("herdr failed"));
+        bail!(Refused(
+            e["message"].as_str().unwrap_or("herdr failed").to_string()
+        ));
     }
     Ok(v["result"].clone())
 }
@@ -92,14 +94,10 @@ fn answer(herdr: &Path, args: &[&str], limit: Duration) -> Result<String> {
     if why.starts_with('{') {
         return Ok(why.to_string());
     }
-    bail!(
-        "{}",
-        if why.is_empty() {
-            "herdr said nothing"
-        } else {
-            why
-        }
-    )
+    if why.is_empty() {
+        bail!("herdr said nothing");
+    }
+    bail!(Refused(why.to_string()))
 }
 
 fn call(herdr: &Path, args: &[&str], limit: Duration) -> Result<Value> {
