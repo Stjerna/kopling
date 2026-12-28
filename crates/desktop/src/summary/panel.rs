@@ -260,29 +260,13 @@ fn check_box(done: bool, pal: Palette) -> Div {
 /// Where the new summary will show, while the model writes it: lines
 /// that shimmer.
 fn skeleton(suffix: &str, pal: Palette) -> Div {
-    let (low, high) = (pal.surface_2, pal.border);
-    div().flex().flex_col().gap(px(8.0)).px_4().py_1().children(
-        [0.92, 0.78, 0.85, 0.40]
-            .into_iter()
-            .enumerate()
-            .map(|(i, w)| {
-                div()
-                    .h(px(10.0))
-                    .w(relative(w))
-                    .rounded(px(4.0))
-                    .bg(low)
-                    .with_animation(
-                        SharedString::from(format!("summary-skeleton{suffix}:{i}")),
-                        Animation::new(std::time::Duration::from_millis(1400))
-                            .repeat()
-                            .with_easing(pulsating_between(0.0, 1.0)),
-                        move |el, t| el.bg(low.blend(high.opacity(t))),
-                    )
-            }),
-    )
+    let name = format!("summary-skeleton{suffix}");
+    crate::widgets::skeleton(&name, &[0.92, 0.78, 0.85, 0.40], pal)
+        .px_4()
+        .py_1()
 }
 
-fn small_button(name: impl Into<String>, label: &'static str, pal: Palette) -> Stateful<Div> {
+fn small_button(name: impl Into<String>, label: impl IntoElement, pal: Palette) -> Stateful<Div> {
     let name: String = name.into();
     spot(
         div()

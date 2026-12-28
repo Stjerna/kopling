@@ -216,19 +216,22 @@ pub(super) async fn graph(
 
     let result = tokio::task::spawn_blocking(move || {
         let (open, repo) = state.open(&at.repo)?;
+        let quiet = crate::settings::read().ignore_whitespace == Some(true);
         let ticket = precise.then(|| open.latest_precise.fetch_add(1, Ordering::SeqCst) + 1);
         if let Some(step) = &query.step {
             let sides = kopling_git::step_sides(&repo, &range, step, query.alone)?;
-            return kopling_graph::build_sides(&repo, &range, &sides, None).map(Some);
+            return kopling_graph::build_with(&repo, &range, &sides, None, quiet).map(Some);
         }
         let Some(ticket) = ticket else {
-            return kopling_graph::build(&repo, &range, None).map(Some);
+            let sides = kopling_git::resolve(&repo, &range)?;
+            return kopling_graph::build_with(&repo, &range, &sides, None, quiet).map(Some);
         };
         let mut pool = open.pool.lock().unwrap_or_else(|e| e.into_inner());
         if open.latest_precise.load(Ordering::SeqCst) != ticket {
             return Ok(None);
         }
-        kopling_graph::build(&repo, &range, Some(&mut pool)).map(Some)
+        let sides = kopling_git::resolve(&repo, &range)?;
+        kopling_graph::build_with(&repo, &range, &sides, Some(&mut pool), quiet).map(Some)
     })
     .await;
     match result {

@@ -14,15 +14,8 @@ pub(super) fn text_look(look: &Look) -> text::draw::Look {
 }
 
 /// A card's slice on one row: its sides, and its top or bottom where it
-/// turns. The first comment of a thread has a wide left border.
-pub(super) fn card(
-    r: &CommentRow,
-    x: Pixels,
-    w: Pixels,
-    look: &Look,
-    form: bool,
-    inner: Div,
-) -> Div {
+/// turns.
+pub(super) fn card(r: &CommentRow, x: Pixels, w: Pixels, look: &Look, inner: Div) -> Div {
     let pal = look.pal;
     let top = if r.top { 4.0 } else { 0.0 };
     let bottom = if r.bottom { 4.0 } else { 0.0 };
@@ -31,17 +24,11 @@ pub(super) fn card(
         .left(x)
         .top(px(top))
         .w(w)
-        .h(px(ROW - top - bottom))
+        .h(px(row_height() - top - bottom))
         .bg(pal.surface)
         .border_color(pal.border)
+        .border_l_1()
         .border_r_1()
-        .map(|el| {
-            if form {
-                el.border_l_1()
-            } else {
-                el.border_l(px(3.0))
-            }
-        })
         .when(r.top, |el| el.border_t_1().rounded_t(px(6.0)))
         .when(r.bottom, |el| el.border_b_1().rounded_b(px(6.0)))
         .px(px(CARD_PAD))
@@ -304,7 +291,7 @@ pub(super) fn link(id: ElementId, name: String, label: &'static str, look: &Look
 pub(super) fn small_button(
     id: ElementId,
     name: String,
-    label: impl Into<SharedString>,
+    label: impl IntoElement,
     look: &Look,
     primary: bool,
 ) -> Stateful<Div> {
@@ -332,7 +319,7 @@ pub(super) fn small_button(
                     .text_color(pal.text)
                     .hover(|el| el.border_color(pal.accent))
             })
-            .child(label.into()),
+            .child(label),
         name,
     )
 }

@@ -35,8 +35,18 @@ impl<T> Default for List<T> {
 }
 
 impl<T> List<T> {
+    /// The list with `entries`, newest first.
+    pub fn of(mut entries: Vec<Entry<T>>) -> Self {
+        entries.truncate(MAX);
+        List { entries }
+    }
+
     /// Adds a notification at the top, unread. Drops the oldest past MAX.
+    /// One that's there already stays as it is.
     pub fn add(&mut self, n: u64, title: String, body: String, time: i64, open: T) {
+        if self.get(n).is_some() {
+            return;
+        }
         let entry = Entry {
             n,
             title,
@@ -153,6 +163,16 @@ mod tests {
         assert_eq!(list.entries()[0].n, 2);
         assert_eq!(list.unread(), 2);
         assert_eq!(list.entries()[1].n, 1);
+    }
+
+    #[test]
+    fn one_that_is_there_is_not_added_again() {
+        let mut list: List<()> = List::default();
+        add(&mut list, 1);
+        list.read(1);
+        add(&mut list, 1);
+        assert_eq!(list.entries().len(), 1);
+        assert_eq!(list.unread(), 0);
     }
 
     #[test]

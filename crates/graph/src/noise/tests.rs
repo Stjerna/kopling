@@ -50,6 +50,7 @@ fn file(path: &str, hunks: Vec<Hunk>) -> FileChange {
         old_path: Some(PathBuf::from(path)),
         new_path: Some(PathBuf::from(path)),
         binary: false,
+        whitespace_only: false,
         additions: 0,
         deletions: 0,
         hunks,

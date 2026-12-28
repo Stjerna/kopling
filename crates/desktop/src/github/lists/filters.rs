@@ -10,7 +10,6 @@ impl Lists {
         let old = self.filters.replace(filters.clone());
         self.filter_error = None;
         self.prs_error = None;
-        self.prs = Load::Loading;
         cx.notify();
         let server = self.server.clone();
         let saved = cx.background_spawn(async move { api::github::set_filters(&server, &filters) });
@@ -190,7 +189,8 @@ impl Lists {
                     .my(px(6.0))
                     .child(match &self.filter_error {
                         Some(e) => look::error(e.clone(), pal).into_any_element(),
-                        None => note("Loading filters…", pal).into_any_element(),
+                        None => crate::widgets::skeleton("pr-filters-loading", &[0.5, 0.35], pal)
+                            .into_any_element(),
                     })
                     .into_any_element(),
             );
@@ -376,12 +376,7 @@ impl Lists {
                 })
                 .child(icon)
                 .tooltip(move |window, cx| {
-                    Tooltip::new(if busy {
-                        "Loading…"
-                    } else {
-                        "Load pull requests again"
-                    })
-                    .build(window, cx)
+                    Tooltip::new(if busy { "Loading…" } else { "Refresh" }).build(window, cx)
                 })
                 .on_click(cx.listener(|this, _, _, cx| {
                     if !this.prs_busy {

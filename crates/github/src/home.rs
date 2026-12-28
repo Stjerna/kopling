@@ -207,7 +207,7 @@ pub fn my_pull_requests(host: &str, filters: &PullRequestFilters) -> Result<MyPu
     }
     Ok(MyPullRequests {
         review_requested: waiting,
-        authored: search_pull_requests(host, "author:@me")?,
+        authored: authored(host)?,
         authors,
     })
 }
@@ -216,6 +216,11 @@ pub fn my_pull_requests(host: &str, filters: &PullRequestFilters) -> Result<MyPu
 /// by `filters`.
 pub fn review_requested(host: &str, filters: &PullRequestFilters) -> Result<Vec<HomePullRequest>> {
     search_pull_requests(host, &filters.review_qualifiers())
+}
+
+/// Only the open pull requests the user opened, with their reviews.
+pub fn authored(host: &str) -> Result<Vec<HomePullRequest>> {
+    search_pull_requests(host, "author:@me")
 }
 
 /// Open pull requests matching `who`, like `author:@me`, newest first.

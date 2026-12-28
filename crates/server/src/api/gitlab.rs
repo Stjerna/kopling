@@ -183,6 +183,21 @@ pub(crate) fn review_requested() -> Result<Vec<HomePullRequest>> {
     Ok(all)
 }
 
+/// Your own open merge requests on every GitLab server, with who approved
+/// them or asked for changes, and their repo's copy here. For
+/// notifications.
+pub(crate) fn authored() -> Result<Vec<HomePullRequest>> {
+    let mut all = Vec::new();
+    for host in hosts()? {
+        all.extend(home::authored(&host)?);
+    }
+    find_copies(
+        all.iter_mut()
+            .map(|pr| (pr.host.as_str(), pr.repo.as_str(), &mut pr.local)),
+    );
+    Ok(all)
+}
+
 /// Your projects on every GitLab server.
 async fn repos() -> Response {
     respond(

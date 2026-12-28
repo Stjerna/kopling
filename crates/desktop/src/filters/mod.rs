@@ -519,7 +519,7 @@ impl Model {
         );
     }
 
-    /// **Show › Unchanged links**: lines between files, and the files
+    /// **Show › Unchanged dependencies**: lines between files, and the files
     /// under Imports and Exports, where none of the names used changed.
     /// Off by default; the view saves the pick, for every tab. The cards
     /// stay where they are.

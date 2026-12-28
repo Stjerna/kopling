@@ -10,7 +10,8 @@
 //! Elsewhere the server shows them itself, so here they do nothing.
 //!
 //! On every system, each one also goes in the bell's list (`inbox`),
-//! under the same number as its system notification.
+//! under the same number as its system notification. The server keeps
+//! that list and gives each its number, so both outlast a restart.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
@@ -22,8 +23,16 @@ use crate::handoff::{Asked, Pull};
 
 /// A notification from the server. Clicking it shows `repos` together,
 /// or opens `pull` when it has one. An older server sends only `repo`.
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, Default, PartialEq, Deserialize)]
 pub struct Notify {
+    /// Its number. None from an older server, which keeps no list.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// When it came, in seconds since 1970.
+    #[serde(default)]
+    pub time: Option<i64>,
+    #[serde(default)]
+    pub place: Place,
     pub title: String,
     pub body: String,
     pub repo: Option<String>,
@@ -43,7 +52,20 @@ impl Notify {
     }
 }
 
-/// Each notification's number, so a new one doesn't replace an old one.
+/// Where a notification shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    /// Under the bell, and as a system notification.
+    #[default]
+    Both,
+    /// Only under the bell: one that came while the server was off.
+    Bell,
+    /// Only as a system notification: how many of those there are.
+    Popup,
+}
+
+/// Numbers for notifications from an older server, which sends none.
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// What a click needs rides in the notification's tag, as JSON: the
@@ -78,7 +100,7 @@ pub fn start(clicks: Sender<Asked>, cx: &mut App) {
     });
 }
 
-/// A new notification's number.
+/// A number for a notification that came with none.
 pub fn next() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }

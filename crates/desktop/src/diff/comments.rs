@@ -29,7 +29,7 @@ use gpui_kit::*;
 
 use super::data::{Code, Row};
 use super::draw::Look;
-use super::{DiffPanel, ROW};
+use super::{DiffPanel, row_height};
 use crate::agents::For;
 use crate::agents::data::{Delivery, Status, Writ, open_send};
 use crate::api;
@@ -366,8 +366,8 @@ impl DiffPanel {
     /// the top is below it.
     pub(crate) fn place(&self) -> Option<CodePlace> {
         let scrolled = -self.scroll.0.borrow().base_handle.offset().y.as_f32();
-        let top = (scrolled / ROW).floor().max(0.0) as usize;
-        let into = px(scrolled - top as f32 * ROW);
+        let top = (scrolled / row_height()).floor().max(0.0) as usize;
+        let into = px(scrolled - top as f32 * row_height());
         let top = top.checked_sub(self.above())?;
         let (rows, lines) = (&self.body.rows, self.lines());
         let at = (0..=top.min(lines.len().checked_sub(1)?))
@@ -394,7 +394,7 @@ impl DiffPanel {
         let top = self.above() + (lines.of(at) + below).min(lines.len().saturating_sub(1));
         let handle = self.scroll.0.borrow().base_handle.clone();
         // The list's height may not know the new rows yet: no clamp.
-        let y = -(px(top as f32 * ROW) + into);
+        let y = -(px(top as f32 * row_height()) + into);
         handle.set_offset(point(handle.offset().x, y.min(px(0.0))));
     }
 
@@ -521,7 +521,7 @@ impl DiffPanel {
 
     /// The form drew `height` tall: it takes that many rows from now on.
     fn fit_form(&mut self, height: f32, cx: &mut Context<Self>) {
-        let rows = ((height + 8.0) / ROW).ceil().max(2.0) as usize;
+        let rows = ((height + 8.0) / row_height()).ceil().max(2.0) as usize;
         if rows != self.comments.ui.form_rows && self.comments.form.is_some() {
             self.comments.ui.form_rows = rows;
             self.relay_comments(cx);
@@ -556,7 +556,7 @@ pub(super) fn row(
 ) -> AnyElement {
     let pal = look.pal;
     let row = div()
-        .h(px(ROW))
+        .h(px(row_height()))
         .ml(left)
         .w(width)
         .flex_none()
@@ -643,8 +643,7 @@ pub(super) fn row(
             };
             // An opened resolved thread shows faded.
             let faded = thread.is_some_and(Thread::resolved);
-            let row = row
-                .child(card(r, x, card_w, look, false, inner).when(faded, |el| el.opacity(0.75)));
+            let row = row.child(card(r, x, card_w, look, inner).when(faded, |el| el.opacity(0.75)));
             match (r.part, thread) {
                 (Part::Confirm, _) | (_, None) => row.into_any_element(),
                 // Around the row, so the menu keeps its own text size.
@@ -778,7 +777,12 @@ pub(super) fn row(
         Part::Progress { k, n } => {
             // As the form: the first row that shows draws the card over
             // all of its rows.
-            let row = div().h(px(ROW)).ml(left).w(width).flex_none().relative();
+            let row = div()
+                .h(px(row_height()))
+                .ml(left)
+                .w(width)
+                .flex_none()
+                .relative();
             let root = thread.map(|t| t.root().id).unwrap_or_default();
             let Some(started) = shown.asking.get(&root).copied() else {
                 return row.into_any_element();
@@ -815,16 +819,16 @@ pub(super) fn row(
             row.child(
                 div()
                     .absolute()
-                    .top(px(-(k as f32) * ROW))
+                    .top(px(-(k as f32) * row_height()))
                     .left_0()
                     .w(width)
-                    .h(px(n as f32 * ROW))
+                    .h(px(n as f32 * row_height()))
                     .bg(pal.surface_2),
             )
             .child(
                 div()
                     .absolute()
-                    .top(px(-(k as f32) * ROW + 4.0))
+                    .top(px(-(k as f32) * row_height() + 4.0))
                     .left(x)
                     .w(card_w.min(px(460.0)))
                     .flex()
@@ -839,7 +843,12 @@ pub(super) fn row(
             // Rows drawn later paint over earlier ones: the form's other
             // rows stay clear, and the one that draws it paints the
             // ground for all of them.
-            let row = div().h(px(ROW)).ml(left).w(width).flex_none().relative();
+            let row = div()
+                .h(px(row_height()))
+                .ml(left)
+                .w(width)
+                .flex_none()
+                .relative();
             if k > 0 && ix != first {
                 return row.into_any_element();
             }
@@ -850,19 +859,19 @@ pub(super) fn row(
             row.child(
                 div()
                     .absolute()
-                    .top(px(-(k as f32) * ROW))
+                    .top(px(-(k as f32) * row_height()))
                     .left_0()
                     .w(width)
-                    .h(px(n as f32 * ROW))
+                    .h(px(n as f32 * row_height()))
                     .bg(pal.surface_2),
             )
             .child(
                 div()
                     .absolute()
-                    .top(px(-(k as f32) * ROW + 4.0))
+                    .top(px(-(k as f32) * row_height() + 4.0))
                     .left(x)
                     .w(card_w)
-                    .h(px(n as f32 * ROW - 8.0))
+                    .h(px(n as f32 * row_height() - 8.0))
                     .child(form),
             )
             .into_any_element()

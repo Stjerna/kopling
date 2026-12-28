@@ -6,6 +6,8 @@
 //! - [`panel_header`]: a side panel's title and its ×.
 //! - [`dialog`]: a dialog over the tab, with a header, that Esc closes.
 //! - [`toast`]: a note at the bottom, with its ×.
+//! - [`steady`]: a label that changes, in a button that keeps its width.
+//! - [`skeleton`]: lines that shimmer while something loads.
 //! - [`spot`]: names a place for `shot`'s `tap:NAME`.
 
 use std::cell::RefCell;
@@ -40,6 +42,45 @@ pub fn button(name: &'static str, label: impl Into<SharedString>, pal: Palette) 
             .child(label.into()),
         name,
     )
+}
+
+/// A label whose words change, like Save to Saving…: as wide as the
+/// widest of `now` and `others`, so its button keeps its width.
+pub fn steady(now: impl Into<SharedString>, others: &[&'static str]) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(now.into())
+        .children(
+            others
+                .iter()
+                .map(|l| div().h(px(0.0)).overflow_hidden().invisible().child(*l)),
+        )
+}
+
+/// What a page shows while it loads: lines that shimmer, each this share
+/// of the width.
+pub fn skeleton(name: &str, widths: &[f32], pal: Palette) -> Div {
+    let (low, high) = (pal.surface_2, pal.border);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .children(widths.iter().enumerate().map(|(i, w)| {
+            div()
+                .h(px(10.0))
+                .w(relative(*w))
+                .rounded(px(4.0))
+                .bg(low)
+                .with_animation(
+                    SharedString::from(format!("{name}:{i}")),
+                    Animation::new(std::time::Duration::from_millis(1400))
+                        .repeat()
+                        .with_easing(pulsating_between(0.0, 1.0)),
+                    move |el, t| el.bg(low.blend(high.opacity(t))),
+                )
+        }))
 }
 
 /// A row of toggles, the one at `on` lit. `on_pick` gets the index of

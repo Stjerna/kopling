@@ -19,10 +19,7 @@ pub(crate) use comments::AUTHOR;
 /// The change requests waiting for your review, on each code host the
 /// build has, apart: one host failing leaves the other's alone.
 #[cfg(any(feature = "github", feature = "gitlab"))]
-pub(crate) fn review_requested() -> Vec<(
-    kopling_hosts::HostKind,
-    anyhow::Result<Vec<kopling_hosts::home::HomePullRequest>>,
-)> {
+pub(crate) fn review_requested() -> ByHost {
     vec![
         #[cfg(feature = "github")]
         (kopling_hosts::HostKind::GitHub, github::review_requested()),
@@ -30,6 +27,22 @@ pub(crate) fn review_requested() -> Vec<(
         (kopling_hosts::HostKind::GitLab, gitlab::review_requested()),
     ]
 }
+/// Your own open change requests, with their reviews, the same way.
+#[cfg(any(feature = "github", feature = "gitlab"))]
+pub(crate) fn authored() -> ByHost {
+    vec![
+        #[cfg(feature = "github")]
+        (kopling_hosts::HostKind::GitHub, github::authored()),
+        #[cfg(feature = "gitlab")]
+        (kopling_hosts::HostKind::GitLab, gitlab::authored()),
+    ]
+}
+/// Each code host's change requests, or why it has none.
+#[cfg(any(feature = "github", feature = "gitlab"))]
+type ByHost = Vec<(
+    kopling_hosts::HostKind,
+    Result<Vec<kopling_hosts::home::HomePullRequest>>,
+)>;
 pub(crate) use lsp::InstallState;
 
 mod agents;
@@ -134,6 +147,7 @@ pub(crate) fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/desktop", get(desktop::listen))
         .route("/api/desktop/open", post(desktop::open))
         .route("/api/desktop/pulls", post(desktop::pulls))
+        .route("/api/desktop/notifications", post(desktop::mark))
         .route("/api/features", get(features::list));
     let routes = routes.merge(host::routes());
     #[cfg(feature = "gitlab")]

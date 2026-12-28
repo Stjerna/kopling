@@ -9,12 +9,14 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+use crate::inbox::Saved;
+
 /// A pull request for the app to download and open in a tab: a click on
-/// the notification that asks for your review of it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// the notification about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(not(any(feature = "github", feature = "gitlab")), allow(dead_code))]
 pub(crate) struct Pull {
     /// Its code host: a pull request or a merge request.
@@ -33,8 +35,22 @@ impl Pull {
     }
 }
 
+/// Where the app shows a notification. On Linux only the bell counts:
+/// the server shows the system's own there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Place {
+    /// Under the bell, and as a system notification.
+    Both,
+    /// Only under the bell: one that came while the server was off.
+    Bell,
+    /// Only as a system notification: how many of those there are.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Popup,
+}
+
 /// What the app gets.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ToApp {
     /// Repos to open together, or `None` to only come to the front.
     Open(Option<Vec<PathBuf>>),
@@ -42,15 +58,14 @@ pub(crate) enum ToApp {
     /// tab. With no `local`, the app asks to clone the repo first.
     #[cfg_attr(any(target_os = "macos", not(unix)), allow(dead_code))]
     OpenPull { local: Option<PathBuf>, pull: Pull },
-    /// A notification to show. Clicking it shows `repos` together, or
-    /// opens `pull` when it has one.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    Notify {
-        title: String,
-        body: String,
-        repos: Vec<PathBuf>,
-        pull: Option<Pull>,
-    },
+    /// A notification to show. Clicking it shows its repos together, or
+    /// opens its pull request when it has one.
+    Notify(Saved, Place),
+    /// Every notification kept, newest first, for the bell.
+    Bell(Vec<Saved>),
+    /// The system notification with this id was clicked: it is read.
+    #[cfg_attr(any(target_os = "macos", not(unix)), allow(dead_code))]
+    Read(u64),
 }
 
 /// The app that listens now, if one does. The newest one wins.
@@ -61,15 +76,27 @@ pub(crate) struct Desktop {
     /// The pull requests open in the app's tabs, by [`Pull::key`]: no
     /// notification asks for a review of one of them.
     pulls: Mutex<HashSet<String>>,
+    /// A notification that waits for an app to listen.
+    held: Mutex<Option<ToApp>>,
 }
 
 impl Desktop {
     /// An app starts to listen. It gets what to open from the receiver,
-    /// `None` to only come to the front.
-    pub(crate) fn listen(&self) -> (u64, UnboundedReceiver<ToApp>) {
+    /// `None` to only come to the front. The first it gets is `bell`'s
+    /// list, read while no notification can be sent: so none is missed
+    /// between the two.
+    pub(crate) fn listen(
+        &self,
+        bell: impl FnOnce() -> Vec<Saved>,
+    ) -> (u64, UnboundedReceiver<ToApp>) {
         let (tx, rx) = unbounded_channel();
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        *self.app.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, tx));
+        let mut app = self.app.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = tx.send(ToApp::Bell(bell()));
+        if let Some(held) = self.held.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = tx.send(held);
+        }
+        *app = Some((id, tx));
         (id, rx)
     }
 
@@ -118,13 +145,28 @@ impl Desktop {
 
     /// Tells the app of a notification: it lists it under its bell, and
     /// on macOS shows it too. False when no app listens.
-    pub(crate) fn notify(&self, notice: &crate::notify::Notice) -> bool {
-        self.to_app(ToApp::Notify {
-            title: notice.title.clone(),
-            body: notice.body.clone(),
-            repos: notice.repos.clone(),
-            pull: notice.pull.clone(),
-        })
+    pub(crate) fn notify(&self, saved: &Saved, place: Place) -> bool {
+        self.to_app(ToApp::Notify(saved.clone(), place))
+    }
+
+    /// [`Desktop::notify`], but the next app that listens gets it when
+    /// none does now. Only the last one waits.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn notify_or_hold(&self, saved: &Saved, place: Place) {
+        let app = self.app.lock().unwrap_or_else(|e| e.into_inner());
+        let message = ToApp::Notify(saved.clone(), place);
+        let sent = app
+            .as_ref()
+            .is_some_and(|(_, tx)| tx.send(message.clone()).is_ok());
+        if !sent {
+            *self.held.lock().unwrap_or_else(|e| e.into_inner()) = Some(message);
+        }
+    }
+
+    /// Tells the app that notification `id` was read.
+    #[cfg_attr(any(target_os = "macos", not(unix)), allow(dead_code))]
+    pub(crate) fn read(&self, id: u64) {
+        self.to_app(ToApp::Read(id));
     }
 
     fn to_app(&self, message: ToApp) -> bool {
@@ -142,11 +184,12 @@ mod tests {
         let desktop = Desktop::default();
         assert!(!desktop.here());
         assert!(!desktop.send(None));
-        let (old, _old_rx) = desktop.listen();
-        let (_new, mut new_rx) = desktop.listen();
+        let (old, _old_rx) = desktop.listen(Vec::new);
+        let (_new, mut new_rx) = desktop.listen(Vec::new);
         desktop.leave(old);
         assert!(desktop.here());
         assert!(desktop.send(Some(vec![PathBuf::from("/a")])));
+        assert_eq!(new_rx.try_recv().unwrap(), ToApp::Bell(Vec::new()));
         assert_eq!(
             new_rx.try_recv().unwrap(),
             ToApp::Open(Some(vec![PathBuf::from("/a")]))
@@ -156,7 +199,7 @@ mod tests {
     #[test]
     fn a_pull_request_open_in_a_tab_is_known_until_the_app_leaves() {
         let desktop = Desktop::default();
-        let (id, _rx) = desktop.listen();
+        let (id, _rx) = desktop.listen(Vec::new);
         let pull = Pull {
             kind: kopling_hosts::HostKind::GitHub,
             host: "github.com".into(),
@@ -173,9 +216,41 @@ mod tests {
     #[test]
     fn an_app_whose_stream_closed_is_gone() {
         let desktop = Desktop::default();
-        let (_id, rx) = desktop.listen();
+        let (_id, rx) = desktop.listen(Vec::new);
         drop(rx);
         assert!(!desktop.here());
         assert!(!desktop.send(None));
+    }
+
+    fn saved(id: u64) -> Saved {
+        Saved {
+            id,
+            title: "t".into(),
+            body: "b".into(),
+            time: 1,
+            read: false,
+            repos: Vec::new(),
+            pull: None,
+        }
+    }
+
+    #[test]
+    fn an_app_hears_the_list_first_then_what_waited_for_it() {
+        let desktop = Desktop::default();
+        desktop.notify_or_hold(&saved(2), Place::Popup);
+        let (id, mut rx) = desktop.listen(|| vec![saved(1)]);
+        assert_eq!(rx.try_recv().unwrap(), ToApp::Bell(vec![saved(1)]));
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            ToApp::Notify(saved(2), Place::Popup)
+        );
+        // Once: the next app doesn't get it again.
+        desktop.leave(id);
+        let (_, mut rx) = desktop.listen(Vec::new);
+        assert_eq!(rx.try_recv().unwrap(), ToApp::Bell(Vec::new()));
+        assert!(rx.try_recv().is_err());
+        // An app that listens gets it at once.
+        desktop.notify_or_hold(&saved(3), Place::Both);
+        assert_eq!(rx.try_recv().unwrap(), ToApp::Notify(saved(3), Place::Both));
     }
 }

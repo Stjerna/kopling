@@ -283,7 +283,10 @@ impl SummaryPanel {
                     .child(
                         small_button(
                             format!("summary-remove-yes{suffix}"),
-                            if removing { "Removing…" } else { "Remove" },
+                            crate::widgets::steady(
+                                if removing { "Removing…" } else { "Remove" },
+                                &["Removing…", "Remove"],
+                            ),
                             pal,
                         )
                         .bg(pal.removed)

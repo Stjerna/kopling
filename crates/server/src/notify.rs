@@ -1,21 +1,32 @@
 //! System notifications, when something needs you: an agent says a change
 //! is ready for review (`kopling ready`), answered your comment, or saved
-//! a summary, or someone asked for your review on GitHub. They come from
-//! the server, so they work with the app closed. `notifications` in the
-//! settings file turns them off.
+//! a summary, or someone asked for your review, or reviewed your pull
+//! request, on GitHub or GitLab. They come from the server, so they work
+//! with the app closed. `notifications` in the settings file turns them
+//! off.
+//!
+//! Each one is kept (`inbox`), for the app's bell. What was seen is kept
+//! too ([`Seen`]): after a restart, the server tells you what came while
+//! it was off, all under the bell but with one system notification.
 
+#[cfg(any(feature = "github", feature = "gitlab"))]
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use kopling_comments::file::JsonFile;
 use kopling_comments::{Comment, Filter, Thread};
 use kopling_summary::Summary;
+use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 // The canvas writes its comments as this author. Its replies are yours,
 // so they never notify.
 use crate::api::AUTHOR as YOU;
+use crate::desktop::Place;
+use crate::inbox::{self, Saved};
 use crate::settings::{self, Notifications};
 use crate::state::AppState;
 use crate::watch::Change;
@@ -30,7 +41,7 @@ const LISTED: usize = 3;
 /// The longest line of text a notification shows.
 const LINE: usize = 100;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Kind {
     /// An agent said its change is ready for review.
     Ready,
@@ -38,6 +49,9 @@ pub(crate) enum Kind {
     Summary,
     #[cfg_attr(not(any(feature = "github", feature = "gitlab")), allow(dead_code))]
     ReviewRequest,
+    /// Someone approved your pull request, or asked for changes.
+    #[cfg_attr(not(any(feature = "github", feature = "gitlab")), allow(dead_code))]
+    Reviewed,
 }
 
 /// One notification.
@@ -101,27 +115,19 @@ pub(crate) fn ready(
         repos: repos.to_vec(),
         pull: None,
     };
-    send(
-        &System {
-            state: state.clone(),
-        },
-        notice,
-    )
-}
-
-/// Shows notifications. Tests swap in one that records them.
-pub(crate) trait Show: Send + Sync {
-    fn show(&self, notice: Notice);
+    let system = System {
+        state: state.clone(),
+    };
+    system.send(notice)
 }
 
 impl Kind {
-    /// Whether it's on when the settings leave it out. Review requests
-    /// are; replies and summaries come often while an agent works, so
+    /// Whether it's on when the settings leave it out. Reviews are; replies and summaries come often while an agent works, so
     /// they're off until you turn them on.
     pub(crate) fn on_by_default(self) -> bool {
         match self {
             Kind::Reply | Kind::Summary => false,
-            Kind::Ready | Kind::ReviewRequest => true,
+            Kind::Ready | Kind::ReviewRequest | Kind::Reviewed => true,
         }
     }
 }
@@ -136,29 +142,33 @@ fn wanted(setting: Option<&Notifications>, kind: Kind) -> bool {
             Kind::Reply => each.reply,
             Kind::Summary => each.summary,
             Kind::ReviewRequest => each.review_request,
+            Kind::Reviewed => each.reviewed,
         }
         .unwrap_or_else(|| kind.on_by_default()),
     }
 }
 
-/// Sends what the settings want, and says whether it did.
 /// KOPLING_NO_NOTIFY turns all off, for tests.
-fn send(show: &dyn Show, notice: Notice) -> bool {
-    if std::env::var_os("KOPLING_NO_NOTIFY").is_some() {
-        return false;
-    }
-    let on = wanted(settings::read().notifications.as_ref(), notice.kind);
-    if on {
-        show.show(notice);
-    }
-    on
+fn silenced() -> bool {
+    std::env::var_os("KOPLING_NO_NOTIFY").is_some()
 }
 
-/// What the notifier has seen, so it only tells you what's new. It starts
-/// from what's there when the server starts, and sends nothing for it.
+/// Whether to send notifications of this kind now.
+fn on(kind: Kind) -> bool {
+    !silenced() && wanted(settings::read().notifications.as_ref(), kind)
+}
+
+/// What the notifier has seen, so it only tells you what's new. It is
+/// kept in a file, so what came while the server was off is new too. The
+/// very first time it starts from what's there, and sends nothing for it.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct Seen {
     /// Folders whose repos never notify, like the tutorial's.
+    #[serde(skip)]
     skip_under: Vec<PathBuf>,
+    /// When it last looked, in seconds since 1970.
+    at: i64,
     /// The newest comment id.
     comment: u64,
     /// Threads that were resolved.
@@ -168,8 +178,16 @@ pub(crate) struct Seen {
     /// Change requests waiting for your review, by URL, on each code
     /// host. A host is missing until its first check works.
     #[cfg(any(feature = "github", feature = "gitlab"))]
-    review_requests: std::collections::HashMap<kopling_hosts::HostKind, HashSet<String>>,
+    review_requests: HashMap<kopling_hosts::HostKind, HashSet<String>>,
+    /// The reviews of your own change requests, by URL, the same way.
+    #[cfg(any(feature = "github", feature = "gitlab"))]
+    reviews: HashMap<kopling_hosts::HostKind, HashMap<String, Reviews>>,
 }
+
+/// Each reviewer's last word on a change request, and whether newer
+/// commits came after it.
+#[cfg(any(feature = "github", feature = "gitlab"))]
+type Reviews = HashMap<String, (kopling_hosts::ReviewState, bool)>;
 
 type SummaryKey = (PathBuf, String, Option<String>, String);
 
@@ -186,15 +204,56 @@ impl Seen {
     pub(crate) fn new(threads: &[Thread], summaries: &[Summary]) -> Self {
         let mut seen = Self {
             skip_under: kopling_dirs::tutorial_dir().into_iter().collect(),
-            comment: 0,
-            resolved: HashSet::new(),
-            summaries: HashSet::new(),
-            #[cfg(any(feature = "github", feature = "gitlab"))]
-            review_requests: Default::default(),
+            ..Default::default()
         };
         seen.comments(threads, &mut HashSet::new());
         seen.summaries(summaries);
         seen
+    }
+
+    fn file() -> Option<JsonFile> {
+        Some(JsonFile::new(
+            kopling_dirs::state_dir()?.join("notified.json"),
+        ))
+    }
+
+    /// What an earlier server saw. None the first time, and when the
+    /// file can't be read: that one goes, for a new start.
+    fn load() -> Option<Self> {
+        let file = Self::file()?;
+        file.modified()?;
+        match file.read::<Self>() {
+            Ok(mut seen) => {
+                seen.skip_under = kopling_dirs::tutorial_dir().into_iter().collect();
+                Some(seen)
+            }
+            Err(e) => {
+                kopling_log::warn!("starting over with what was notified: {e:#}");
+                let _ = std::fs::remove_file(file.path());
+                None
+            }
+        }
+    }
+
+    /// Keeps it for the next server. Failing to is fine: the next one
+    /// may tell you something twice.
+    fn save(&mut self) {
+        if silenced() {
+            return;
+        }
+        self.at = now();
+        let Some(file) = Self::file() else { return };
+        let saved = serde_json::to_value(&*self)
+            .map_err(anyhow::Error::from)
+            .and_then(|seen| {
+                file.change(|data: &mut serde_json::Value| {
+                    *data = seen;
+                    Ok(())
+                })
+            });
+        if let Err(e) = saved {
+            kopling_log::warn!("couldn't save what was notified: {e:#}");
+        }
     }
 
     fn skipped(&self, repo: &Path) -> bool {
@@ -211,6 +270,10 @@ impl Seen {
     ) -> Vec<Notice> {
         // One line per thread: its newest answer, or that it was resolved.
         let mut answered: Vec<(&Comment, Option<&Comment>)> = Vec::new();
+        // The file is gone or empty: a new one numbers from 1 again.
+        if threads.is_empty() {
+            self.comment = 0;
+        }
         let mut newest = self.comment;
         let mut resolved = HashSet::new();
         for thread in threads {
@@ -337,14 +400,113 @@ impl Seen {
                 title: format!("Review asked: {} {}", pr.kind.mark(pr.number), pr.title),
                 body: format!("{} by {}", pr.repo, pr.author),
                 repos: pr.local.clone().into_iter().collect(),
-                pull: Some(crate::desktop::Pull {
-                    kind: pr.kind,
-                    host: pr.host.clone(),
-                    repo: pr.repo.clone(),
-                    number: pr.number,
-                }),
+                pull: Some(pull_of(pr)),
             })
             .collect()
+    }
+
+    /// What's new in the reviews of your own change requests on code
+    /// host `host`: someone approved one, or asked for changes. The first
+    /// list from a host only says what's there. The same review again
+    /// counts when commits came in between.
+    #[cfg(any(feature = "github", feature = "gitlab"))]
+    pub(crate) fn reviews(
+        &mut self,
+        host: kopling_hosts::HostKind,
+        prs: &[kopling_hosts::home::HomePullRequest],
+    ) -> Vec<Notice> {
+        use kopling_hosts::ReviewState::{Approved, ChangesRequested};
+        let now = prs
+            .iter()
+            .map(|pr| {
+                let reviews = pr.reviews.iter();
+                let reviews = reviews.map(|r| (r.author.clone(), (r.state, r.outdated)));
+                (pr.url.clone(), reviews.collect())
+            })
+            .collect();
+        let Some(before) = self.reviews.insert(host, now) else {
+            return Vec::new();
+        };
+        let mut notices = Vec::new();
+        for pr in prs {
+            let before = before.get(&pr.url);
+            for (state, says) in [
+                (ChangesRequested, "Changes requested"),
+                (Approved, "Approved"),
+            ] {
+                let by: Vec<&str> = pr
+                    .reviews
+                    .iter()
+                    // GitLab lets you approve your own.
+                    .filter(|r| r.state == state && r.author != pr.author)
+                    .filter(|r| match before.and_then(|b| b.get(&r.author)) {
+                        None => true,
+                        Some((was, outdated)) => *was != state || (*outdated && !r.outdated),
+                    })
+                    .map(|r| r.author.as_str())
+                    .collect();
+                if by.is_empty() {
+                    continue;
+                }
+                notices.push(Notice {
+                    kind: Kind::Reviewed,
+                    title: format!("{says}: {} {}", pr.kind.mark(pr.number), pr.title),
+                    body: format!("{} by {}", pr.repo, by.join(", ")),
+                    repos: pr.local.clone().into_iter().collect(),
+                    pull: Some(pull_of(pr)),
+                });
+            }
+        }
+        notices
+    }
+}
+
+#[cfg(any(feature = "github", feature = "gitlab"))]
+fn pull_of(pr: &kopling_hosts::home::HomePullRequest) -> crate::desktop::Pull {
+    crate::desktop::Pull {
+        kind: pr.kind,
+        host: pr.host.clone(),
+        repo: pr.repo.clone(),
+        number: pr.number,
+    }
+}
+
+/// Seconds since 1970.
+fn now() -> i64 {
+    (inbox::now_ms() / 1000) as i64
+}
+
+/// The system notification for `saved`, which came while the server was
+/// off, `away` seconds long: the one itself, or how many there are.
+fn late_notice(mut saved: Vec<Saved>, away: i64) -> Option<(Saved, Place)> {
+    if saved.len() < 2 {
+        return Some((saved.pop()?, Place::Both));
+    }
+    let title = format!("{} new in the last {}", saved.len(), span(away));
+    let body = listing(saved.iter().rev().map(|s| s.title.clone()));
+    let digest = Saved {
+        // Newer than all of them, and in no list.
+        id: inbox::now_ms().max(saved.iter().map(|s| s.id + 1).max()?),
+        title,
+        body,
+        time: now(),
+        read: false,
+        repos: Vec::new(),
+        pull: None,
+    };
+    Some((digest, Place::Popup))
+}
+
+/// `seconds` in its biggest unit, rounded up: "hour", "14 hours".
+fn span(seconds: i64) -> String {
+    let (size, unit) = match seconds {
+        86400.. => (86400, "day"),
+        3600.. => (3600, "hour"),
+        _ => (60, "minute"),
+    };
+    match (seconds.max(1) + size - 1) / size {
+        1 => unit.to_string(),
+        n => format!("{n} {unit}s"),
     }
 }
 
@@ -404,22 +566,68 @@ fn read_summaries() -> Option<Vec<Summary>> {
     kopling_summary::Store::open().ok()?.all().ok()
 }
 
-/// Listens to [`crate::watch`] until the server stops, and notifies.
-pub(crate) async fn run(state: Arc<AppState>, show: Arc<dyn Show>) {
+/// Listens to [`crate::watch`] until the server stops, and notifies. What
+/// came while no server ran goes out first.
+pub(crate) async fn run(state: Arc<AppState>) {
     let mut changes = state.changes.subscribe();
-    let Ok(seen) = tokio::task::spawn_blocking(move || {
-        Seen::new(
-            &read_threads().unwrap_or_default(),
-            &read_summaries().unwrap_or_default(),
-        )
-    })
-    .await
-    else {
+    let system = System {
+        state: state.clone(),
+    };
+    let start = {
+        let system = system.clone();
+        tokio::task::spawn_blocking(move || {
+            let (threads, summaries) = (read_threads(), read_summaries());
+            let Some(mut seen) = Seen::load() else {
+                let mut seen =
+                    Seen::new(&threads.unwrap_or_default(), &summaries.unwrap_or_default());
+                seen.save();
+                return (seen, Vec::new(), now());
+            };
+            let since = seen.at;
+            let mut notices = Vec::new();
+            if let Some(threads) = threads {
+                notices.extend(seen.comments(&threads, &mut HashSet::new()));
+            }
+            if let Some(summaries) = summaries {
+                notices.extend(seen.summaries(&summaries));
+            }
+            let late = system.list(notices);
+            seen.save();
+            (seen, late, since)
+        })
+    };
+    let Ok((seen, late, since)) = start.await else {
         return;
     };
     let seen = Arc::new(Mutex::new(seen));
     #[cfg(any(feature = "github", feature = "gitlab"))]
-    tokio::spawn(review_requests(state.clone(), seen.clone(), show.clone()));
+    tokio::spawn(reviews(
+        state.clone(),
+        seen.clone(),
+        system.clone(),
+        late,
+        since,
+    ));
+    #[cfg(not(any(feature = "github", feature = "gitlab")))]
+    system.late(late, since);
+    listen(&state, &mut changes, &seen, &system).await;
+    // Threads the canvas resolved just now were not looked at yet. They
+    // are yours, so the next server must not tell you of them.
+    let _ = tokio::task::spawn_blocking(move || {
+        let mut seen = lock(&seen);
+        seen.resolved.extend(lock(&state.canvas_resolved).drain());
+        seen.save();
+    })
+    .await;
+}
+
+/// Notifies of new comments and summaries until the server stops.
+async fn listen(
+    state: &Arc<AppState>,
+    changes: &mut broadcast::Receiver<Change>,
+    seen: &Arc<Mutex<Seen>>,
+    system: &System,
+) {
     let mut shutdown = state.shutdown.clone();
     loop {
         let change = tokio::select! {
@@ -445,23 +653,25 @@ pub(crate) async fn run(state: Arc<AppState>, show: Arc<dyn Show>) {
             comments,
             summaries,
         } = wanted;
-        let seen = seen.clone();
-        let show = show.clone();
-        let state = state.clone();
+        if !comments && !summaries {
+            continue;
+        }
+        let (seen, system, state) = (seen.clone(), system.clone(), state.clone());
         let _ = tokio::task::spawn_blocking(move || {
-            let mut seen = lock(&seen);
             let mut notices = Vec::new();
+            let mut now = lock(&seen);
             if comments && let Some(threads) = read_threads() {
                 let mut by_canvas = lock(&state.canvas_resolved);
-                notices.extend(seen.comments(&threads, &mut by_canvas));
+                notices.extend(now.comments(&threads, &mut by_canvas));
             }
             if summaries && let Some(list) = read_summaries() {
-                notices.extend(seen.summaries(&list));
+                notices.extend(now.summaries(&list));
             }
-            drop(seen);
+            drop(now);
             for notice in notices {
-                send(&*show, notice);
+                system.send(notice);
             }
+            lock(&seen).save();
         })
         .await;
     }
@@ -489,12 +699,12 @@ impl Wanted {
     }
 }
 
-/// How often to ask the code hosts for review requests, in minutes, unless the
+/// How often to ask the code hosts about reviews, in minutes, unless the
 /// settings say: `notifications.review_request_minutes`. Slow, for its
 /// rate limits.
 pub(crate) const REVIEW_MINUTES: u64 = 5;
 
-/// How often to ask the code hosts for review requests. 0 can't be set; it would
+/// How often to ask the code hosts about reviews. 0 can't be set; it would
 /// ask without a pause.
 #[cfg_attr(not(any(feature = "github", feature = "gitlab")), allow(dead_code))]
 fn review_interval(setting: Option<&Notifications>) -> Duration {
@@ -506,14 +716,24 @@ fn review_interval(setting: Option<&Notifications>) -> Duration {
 }
 
 /// Asks each code host for the change requests waiting for your review,
-/// now and then, until the server stops. Quiet for a host whose CLI is
-/// missing or logged out.
+/// and for the reviews of yours, now and then, until the server stops.
+/// Quiet for a host whose CLI is missing or logged out. The first look
+/// tells you what came while no server ran, together with `late`, which
+/// is under the bell already; `since` is when the last server looked.
 #[cfg(any(feature = "github", feature = "gitlab"))]
-async fn review_requests(state: Arc<AppState>, seen: Arc<Mutex<Seen>>, show: Arc<dyn Show>) {
+async fn reviews(
+    state: Arc<AppState>,
+    seen: Arc<Mutex<Seen>>,
+    system: System,
+    mut late: Vec<Saved>,
+    mut since: i64,
+) {
     let mut shutdown = state.shutdown.clone();
     // A changed interval counts at once, not after the old one ran out.
     let mut changes = state.changes.subscribe();
     let mut last: Option<std::time::Instant> = None;
+    // What was looked at since the server started.
+    let mut looked = HashSet::new();
     loop {
         let setting = settings::read().notifications;
         let interval = review_interval(setting.as_ref());
@@ -534,29 +754,61 @@ async fn review_requests(state: Arc<AppState>, seen: Arc<Mutex<Seen>>, show: Arc
             continue;
         }
         last = Some(std::time::Instant::now());
-        let off = !wanted(setting.as_ref(), Kind::ReviewRequest)
-            || std::env::var_os("KOPLING_NO_NOTIFY").is_some();
-        if !off {
-            let seen = seen.clone();
-            let show = show.clone();
-            let state = state.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                for (host, prs) in crate::api::review_requested() {
-                    let Ok(prs) = prs else {
-                        continue;
-                    };
-                    let notices = lock(&seen).review_requests(host, &prs);
+        let requests = on(Kind::ReviewRequest);
+        let reviewed = on(Kind::Reviewed);
+        let (seen, system) = (seen.clone(), system.clone());
+        let mut late = std::mem::take(&mut late);
+        let mut before = std::mem::take(&mut looked);
+        let away_since = since;
+        let look = tokio::task::spawn_blocking(move || {
+            let mut lists = Vec::new();
+            // One that's off forgets what it saw: turned on again, it
+            // starts from what's there then.
+            match requests {
+                true => lists.extend(
+                    crate::api::review_requested()
+                        .into_iter()
+                        .map(|(host, prs)| (Kind::ReviewRequest, host, prs)),
+                ),
+                false => lock(&seen).review_requests.clear(),
+            }
+            match reviewed {
+                true => lists.extend(
+                    crate::api::authored()
+                        .into_iter()
+                        .map(|(host, prs)| (Kind::Reviewed, host, prs)),
+                ),
+                false => lock(&seen).reviews.clear(),
+            }
+            // The computer slept: as if the server was off.
+            let slept = now() - away_since > 2 * interval.as_secs() as i64;
+            for (kind, host, prs) in lists {
+                let Ok(prs) = prs else {
+                    continue;
+                };
+                let mut notices = match kind {
+                    Kind::Reviewed => lock(&seen).reviews(host, &prs),
+                    _ => lock(&seen).review_requests(host, &prs),
+                };
+                if kind == Kind::ReviewRequest {
+                    // A tab shows it already: you know.
+                    let desktop = &system.state.desktop;
+                    notices.retain(|n| !n.pull.as_ref().is_some_and(|p| desktop.shows(p)));
+                }
+                if before.insert((kind, host)) || slept {
+                    late.extend(system.list(notices));
+                } else {
                     for notice in notices {
-                        // A tab shows it already: you know.
-                        if notice.pull.as_ref().is_some_and(|p| state.desktop.shows(p)) {
-                            continue;
-                        }
-                        send(&*show, notice);
+                        system.send(notice);
                     }
                 }
-            })
-            .await;
-        }
+            }
+            lock(&seen).save();
+            system.late(late, away_since);
+            before
+        });
+        looked = look.await.unwrap_or_default();
+        since = now();
     }
 }
 
@@ -564,38 +816,72 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Shows notifications. On macOS the desktop app shows them: a click
+/// Sends notifications. On macOS the desktop app shows them: a click
 /// only comes back to a real app, which the server isn't. With no app
 /// running there, none show. Elsewhere the server shows them with the
 /// system's own, D-Bus on Linux, and a click shows the repo in the app,
-/// starting it when it isn't running. There the app hears of each one
-/// too, for the list under its bell.
+/// starting it when it isn't running. On both, each one is kept for the
+/// list under the app's bell.
+#[derive(Clone)]
 pub(crate) struct System {
     pub(crate) state: Arc<AppState>,
 }
 
-impl Show for System {
-    #[cfg(target_os = "macos")]
-    fn show(&self, notice: Notice) {
-        if !self.state.desktop.notify(&notice) {
-            kopling_log::debug!("no desktop app runs, so no notification: {}", notice.title);
+impl System {
+    /// Sends what the settings want, and says whether it did.
+    fn send(&self, notice: Notice) -> bool {
+        if !on(notice.kind) {
+            return false;
+        }
+        for saved in inbox::add(vec![notice]) {
+            let heard = self.state.desktop.notify(&saved, Place::Both);
+            if cfg!(not(target_os = "macos")) {
+                self.pop_up(saved);
+            } else if !heard {
+                kopling_log::debug!("no desktop app runs, so no notification: {}", saved.title);
+            }
+        }
+        true
+    }
+
+    /// Puts what the settings want under the bell, with no system
+    /// notification: [`System::late`] sends one for them all.
+    fn list(&self, notices: Vec<Notice>) -> Vec<Saved> {
+        let saved = inbox::add(notices.into_iter().filter(|n| on(n.kind)).collect());
+        for one in &saved {
+            self.state.desktop.notify(one, Place::Bell);
+        }
+        saved
+    }
+
+    /// The system notification for `saved`, which came after `since`
+    /// while no server ran. On macOS it waits for the app, which may be
+    /// starting.
+    fn late(&self, saved: Vec<Saved>, since: i64) {
+        let Some((notice, place)) = late_notice(saved, now() - since) else {
+            return;
+        };
+        if cfg!(target_os = "macos") {
+            self.state.desktop.notify_or_hold(&notice, place);
+        } else {
+            self.pop_up(notice);
         }
     }
 
+    /// The desktop app shows them there.
+    #[cfg(target_os = "macos")]
+    fn pop_up(&self, _: Saved) {}
+
+    /// Shows the system's own notification.
     #[cfg(not(target_os = "macos"))]
-    fn show(&self, notice: Notice) {
-        self.state.desktop.notify(&notice);
+    fn pop_up(&self, saved: Saved) {
         let mut notification = notify_rust::Notification::new();
         notification
             .appname("kopling")
-            .summary(&notice.title)
-            .body(&notice.body);
+            .summary(&saved.title)
+            .body(&saved.body);
         #[cfg(unix)]
         {
-            if notice.repos.is_empty() && notice.pull.is_none() {
-                let _ = notification.show();
-                return;
-            }
             notification.action("default", "Open");
             let Ok(handle) = notification.show() else {
                 return;
@@ -604,7 +890,7 @@ impl Show for System {
             std::thread::spawn(move || {
                 handle.wait_for_action(|action| {
                     if action == "default" {
-                        click(&state, &notice);
+                        click(&state, &saved);
                     }
                 })
             });
@@ -617,9 +903,14 @@ impl Show for System {
 }
 
 /// A click: the pull request, or the repo's tab, in the desktop app when
-/// it runs. Else it starts the app on the repos, with `kopling app`.
+/// it runs. Else it starts the app on the repos, with `kopling app`. One
+/// with neither only shows the app. It counts as read.
 #[cfg(all(unix, not(target_os = "macos")))]
-fn click(state: &AppState, notice: &Notice) {
+fn click(state: &AppState, notice: &Saved) {
+    if let Err(e) = inbox::mark(&[notice.id], inbox::Mark::Read) {
+        kopling_log::warn!("couldn't mark a notification read: {e:#}");
+    }
+    state.desktop.read(notice.id);
     if let Some(pull) = &notice.pull
         && state
             .desktop
@@ -627,7 +918,8 @@ fn click(state: &AppState, notice: &Notice) {
     {
         return;
     }
-    if !notice.repos.is_empty() && state.desktop.send(Some(notice.repos.clone())) {
+    let repos = (!notice.repos.is_empty()).then(|| notice.repos.clone());
+    if state.desktop.send(repos) {
         return;
     }
     let _ = start_app(&notice.repos);
@@ -944,12 +1236,150 @@ mod tests {
         );
     }
 
+    #[cfg(any(feature = "github", feature = "gitlab"))]
+    fn mine(
+        kind: kopling_hosts::HostKind,
+        reviews: &[(&str, kopling_hosts::ReviewState, bool)],
+    ) -> kopling_hosts::home::HomePullRequest {
+        let mut pr = request(kind, 42);
+        pr.author = "me".into();
+        pr.reviews = reviews
+            .iter()
+            .map(|(author, state, outdated)| kopling_hosts::Review {
+                author: author.to_string(),
+                state: *state,
+                outdated: *outdated,
+            })
+            .collect();
+        pr
+    }
+
+    #[cfg(any(feature = "github", feature = "gitlab"))]
+    #[test]
+    fn a_review_of_your_pull_request_notifies_once() {
+        use kopling_hosts::HostKind::GitHub;
+        use kopling_hosts::ReviewState::{Approved, ChangesRequested};
+        let mut seen = seen(&[], &[]);
+        let mut look = |reviews: &[_]| seen.reviews(GitHub, &[mine(GitHub, reviews)]);
+        // The first look only says what's there.
+        assert!(look(&[("bob", Approved, false)]).is_empty());
+        let notice = one(look(&[
+            ("bob", Approved, false),
+            ("ann", ChangesRequested, false),
+        ]));
+        assert_eq!(notice.kind, Kind::Reviewed);
+        assert_eq!(notice.title, "Changes requested: #42 Fix the thing");
+        assert_eq!(notice.body, "me/app by ann");
+        assert_eq!(notice.pull.map(|p| p.number), Some(42));
+        // Ann approves; new commits make an approval old, which is no news.
+        let notice = one(look(&[("bob", Approved, true), ("ann", Approved, false)]));
+        assert_eq!(notice.title, "Approved: #42 Fix the thing");
+        assert_eq!(notice.body, "me/app by ann");
+        // Bob approves the new commits.
+        let notice = one(look(&[("bob", Approved, false), ("ann", Approved, false)]));
+        assert_eq!(notice.body, "me/app by bob");
+        assert!(look(&[("bob", Approved, false), ("ann", Approved, false)]).is_empty());
+    }
+
+    #[cfg(any(feature = "github", feature = "gitlab"))]
+    #[test]
+    fn two_approvals_at_once_make_one_and_your_own_makes_none() {
+        use kopling_hosts::HostKind::GitLab;
+        use kopling_hosts::ReviewState::Approved;
+        let mut seen = seen(&[], &[]);
+        // None open yet: one opened and approved since is news.
+        assert!(seen.reviews(GitLab, &[]).is_empty());
+        let own = mine(GitLab, &[("me", Approved, false)]);
+        assert!(seen.reviews(GitLab, &[own]).is_empty());
+        let both = mine(
+            GitLab,
+            &[
+                ("me", Approved, false),
+                ("ann", Approved, false),
+                ("bob", Approved, false),
+            ],
+        );
+        let notice = one(seen.reviews(GitLab, &[both]));
+        assert_eq!(notice.title, "Approved: !42 Fix the thing");
+        assert_eq!(notice.body, "me/app by ann, bob");
+    }
+
+    #[cfg(any(feature = "github", feature = "gitlab"))]
+    #[test]
+    fn what_was_seen_reads_back_as_it_was_saved() {
+        use kopling_hosts::HostKind::GitHub;
+        use kopling_hosts::ReviewState::Approved;
+        let threads = [thread(vec![comment(3, None, YOU, "why?")])];
+        let summaries = [summary(REPO, "2026-11-11T12:00:00Z", "Done")];
+        let mut seen = seen(&threads, &summaries);
+        seen.review_requests(GitHub, &[request(GitHub, 1)]);
+        seen.reviews(GitHub, &[mine(GitHub, &[("bob", Approved, false)])]);
+        let text = serde_json::to_string(&seen).unwrap();
+        let mut back: Seen = serde_json::from_str(&text).unwrap();
+        assert!(back.comments(&threads, &mut HashSet::new()).is_empty());
+        assert!(back.summaries(&summaries).is_empty());
+        // What's new since then is told: these aren't first looks.
+        let prs = [request(GitHub, 1), request(GitHub, 2)];
+        assert_eq!(back.review_requests(GitHub, &prs).len(), 1);
+        let approved = mine(
+            GitHub,
+            &[("bob", Approved, false), ("ann", Approved, false)],
+        );
+        assert_eq!(one(back.reviews(GitHub, &[approved])).body, "me/app by ann");
+    }
+
+    #[test]
+    fn a_new_comments_file_starts_the_count_over() {
+        let old = [thread(vec![comment(50, None, YOU, "?")])];
+        let mut seen = seen(&old, &[]);
+        assert!(seen.comments(&[], &mut HashSet::new()).is_empty());
+        let new = [thread(vec![
+            comment(1, None, YOU, "?"),
+            comment(2, Some(1), "agent", "ok"),
+        ])];
+        assert_eq!(seen.comments(&new, &mut HashSet::new()).len(), 1);
+    }
+
+    fn saved(id: u64, title: &str) -> Saved {
+        Saved {
+            id,
+            title: title.into(),
+            body: "b".into(),
+            time: 1,
+            read: false,
+            repos: Vec::new(),
+            pull: None,
+        }
+    }
+
+    #[test]
+    fn what_came_while_off_makes_one_system_notification() {
+        assert_eq!(late_notice(Vec::new(), 60), None);
+        // One is shown as itself.
+        let one = late_notice(vec![saved(1, "a")], 60);
+        assert_eq!(one, Some((saved(1, "a"), Place::Both)));
+        let four = ["a", "b", "c", "d"].map(|t| saved(1, t)).to_vec();
+        let (digest, place) = late_notice(four, 14 * 3600 - 5).unwrap();
+        assert_eq!(place, Place::Popup);
+        assert_eq!(digest.title, "4 new in the last 14 hours");
+        assert_eq!(digest.body, "d\nc\nb\nand 1 more");
+    }
+
+    #[test]
+    fn a_span_is_rounded_up() {
+        assert_eq!(span(-3), "minute");
+        assert_eq!(span(61), "2 minutes");
+        assert_eq!(span(3600), "hour");
+        assert_eq!(span(86400 + 1), "2 days");
+    }
+
     #[test]
     fn settings_turn_kinds_on_and_off() {
         // Left out: only review requests.
         assert!(!wanted(None, Kind::Reply));
         assert!(!wanted(None, Kind::Summary));
         assert!(wanted(None, Kind::ReviewRequest));
+        assert!(wanted(None, Kind::Reviewed));
         assert!(!wanted(
             Some(&Notifications::All(false)),
             Kind::ReviewRequest

@@ -13,7 +13,7 @@ use crate::api;
 use crate::diff::links::{file_name, folder_hints};
 use crate::repo::model::Model;
 use crate::theme::Palette;
-use crate::widgets::{dialog as frame, spot};
+use crate::widgets::{dialog as frame, spot, steady};
 
 /// The dialogs' width, as `.git-dialog`.
 const WIDTH: f32 = 560.0;
@@ -194,7 +194,7 @@ fn small(
 /// red, like `.button-primary` and `.button-danger`.
 fn big(
     name: &'static str,
-    label: impl Into<SharedString>,
+    label: impl IntoElement,
     look: Look,
     on: bool,
     pal: Palette,
@@ -222,7 +222,7 @@ fn big(
                     _ => el.opacity(0.9),
                 })
             })
-            .child(label.into()),
+            .child(label),
         name,
     )
 }
@@ -401,7 +401,7 @@ impl Render for CommitForm {
                     .child(
                         crate::settings::look::with_enter_key(big(
                             "git-commit-now",
-                            logic::commit_label(chosen, self.busy),
+                            steady(logic::commit_label(chosen, self.busy), &["Committing…"]),
                             Look::Primary,
                             ready,
                             pal,
@@ -481,7 +481,10 @@ fn discard_body(model: &Entity<Model>, d: &Discard, pal: Palette, cx: &App) -> D
                 .child(
                     big(
                         "git-discard-now",
-                        if d.busy { "Discarding…" } else { "Discard" },
+                        steady(
+                            if d.busy { "Discarding…" } else { "Discard" },
+                            &["Discarding…"],
+                        ),
                         Look::Danger,
                         !d.busy,
                         pal,

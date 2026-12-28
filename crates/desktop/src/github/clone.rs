@@ -194,7 +194,7 @@ impl Render for CloneDialog {
                             .child(
                                 look::button(
                                     "clone-start",
-                                    if busy { "Cloning…" } else { "Clone" },
+                                    crate::widgets::steady(if busy { "Cloning…" } else { "Clone" }, &["Cloning…", "Clone"]),
                                     true,
                                     ready,
                                     pal,

@@ -66,4 +66,14 @@ fn direction_turns_the_canvas_and_is_kept_but_not_in_diff() {
     runs(&mut win, Direction::Right);
     win.act(|cx| model.update(cx, |m, cx| m.set_grouping(Grouping::Folder, cx)));
     runs(&mut win, Direction::Down);
+
+    // Picked in Settings, which only saves it.
+    win.act(|cx| {
+        let change = view::SavedView {
+            direction: Some(Direction::Right),
+            ..Default::default()
+        };
+        crate::saved_view::save_flag(&server.server, change, cx);
+    });
+    runs(&mut win, Direction::Right);
 }

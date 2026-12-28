@@ -130,7 +130,10 @@ fn part(
                         .text_size(px(12.0))
                         .cursor_pointer()
                         .hover(|el| el.border_color(pal.accent))
-                        .child(if copied { "Copied" } else { "Copy" })
+                        .child(crate::widgets::steady(
+                            if copied { "Copied" } else { "Copy" },
+                            &["Copied", "Copy"],
+                        ))
                         .on_click(move |_, _, cx| model.update(cx, |m, cx| m.copy_sent(cx))),
                     "copy-sent",
                 )),

@@ -78,22 +78,21 @@ impl ConfigFile {
 }
 
 /// The settings each section shows.
-pub const GENERAL: &[&str] = &[
-    "port",
-    "idle_minutes",
-    "auto_update",
-    "auto_zoom",
-    "repos_dir",
-];
-/// A build without GitHub doesn't list review requests.
+pub const GENERAL: &[&str] = &["port", "idle_minutes", "auto_update", "repos_dir"];
+/// A build without a code host doesn't list the ones about reviews.
 pub const NOTIFICATIONS: &[&str] = &[
     "notifications.ready",
     "ready_opens_tab",
     "notifications.reply",
     "notifications.summary",
     "notifications.review_request",
+    "notifications.reviewed",
     "notifications.review_request_minutes",
 ];
+/// How code shows, everywhere.
+pub const CODE: &[&str] = &["code_font", "code_size", "tab_width", "ignore_whitespace"];
+pub const CANVAS: &[&str] = &["auto_zoom"];
+pub const STANDARD: &[&str] = &["fold_lines"];
 pub const LSP: &[&str] = &["lsp", "lsp_timeout"];
 pub const GITHUB: &[&str] = &["clone_dir"];
 /// Settings › Agents: your own command for each agent.
@@ -104,7 +103,8 @@ pub const AGENT_COMMANDS: &[&str] = &[
     "agent_commands.pi",
 ];
 
-/// What a setting is called, and says, and its unit.
+/// What a setting is called, its unit, and a hint: only what the name
+/// can't say. Empty when there is nothing.
 pub struct About {
     pub name: &'static str,
     pub hint: &'static str,
@@ -113,92 +113,82 @@ pub struct About {
 
 pub fn about(key: &str) -> About {
     let (name, hint, unit) = match key {
-        "port" => (
-            "Port",
-            "The port the server listens on. 0 takes any free one. The --port flag wins over it.",
-            None,
-        ),
+        "port" => ("Port", "0 takes any free port.", None),
         "idle_minutes" => (
             "Stop when idle",
-            "Stop the background server this long after the last tab closes. 0 keeps it running until kopling stop.",
+            "0 never stops the server.",
             Some("minutes"),
         ),
         "auto_update" => (
             "Update by itself",
-            "Look for a new release once a day, and install it.",
+            "Looks for a new release once a day.",
             None,
         ),
         "auto_zoom" => (
             "Zoom to the picked card",
-            "Picking a card glides the view to it. In Diff, its code fills the width so you can read it. Off only moves the view when the card is out of sight.",
+            "Off: the view moves only when the card is out of sight.",
             None,
         ),
+        "code_font" => ("Font", "It must be installed on this computer.", None),
+        "code_size" => (
+            "Size",
+            "From 10 to 24. Cards on the canvas grow with the zoom instead.",
+            Some("pixels"),
+        ),
+        "tab_width" => ("Tab width", "From 1 to 16.", Some("columns")),
+        "ignore_whitespace" => (
+            "Ignore whitespace",
+            "Hides indentation changes too, which matter in languages like Python.",
+            None,
+        ),
+        "fold_lines" => ("Fold big files over", "0 folds none.", Some("lines")),
         "lsp" => (
             "Use language servers",
-            "They find more links between files. Off is like --no-lsp on every run.",
+            "They find more dependencies between files.",
             None,
         ),
-        "lsp_timeout" => (
-            "Wait for indexing",
-            "How long to wait for a language server to index the repo. The --lsp-timeout flag wins over it.",
-            Some("seconds"),
-        ),
-        "notifications.ready" => (
-            "A change is ready for review",
-            "An agent says the work it did is ready for you, with kopling ready. Clicking it opens every repo it changed, together.",
-            None,
-        ),
+        "lsp_timeout" => ("Wait for indexing", "", Some("seconds")),
+        "notifications.ready" => ("A change is ready for review", "", None),
         "ready_opens_tab" => (
             "Open a tab when a change is ready",
-            "When an agent says its change is ready for review, the app opens it in a tab, in place of the notification. Off: only the notification.",
+            "In place of the notification.",
             None,
         ),
-        "notifications.reply" => (
-            "An agent answered",
-            "An agent replied to one of your comments, or resolved it. Your own replies never notify.",
-            None,
-        ),
+        "notifications.reply" => ("An agent answered", "", None),
         "notifications.summary" => (
             "A summary was saved",
-            "An agent saved or changed the summary of a change. Often, while it works.",
+            "This can come often while an agent works.",
             None,
         ),
         "notifications.review_request" => (
             "Someone asked for your review",
-            "A pull request on GitHub or a merge request on GitLab waits for your review. kopling asks with gh and glab.",
+            "Needs a login in Settings › Accounts.",
+            None,
+        ),
+        "notifications.reviewed" => (
+            "Someone reviewed your change",
+            "Needs a login in Settings › Accounts.",
             None,
         ),
         "notifications.review_request_minutes" => (
             "Check for reviews every",
-            "How often kopling asks GitHub and GitLab for changes waiting for your review. Less often spares their rate limits.",
+            "Less often spares the rate limits of GitHub and GitLab.",
             Some("minutes"),
         ),
         "clone_dir" => (
             "Clone repos into",
-            "The folder the home screen clones repos into. Cloning into another folder changes it. Without it: next to the newest repo you opened, else ~/repos.",
+            "Empty: next to the newest repo you opened, else ~/repos.",
             None,
         ),
         "repos_dir" => (
             "Find repos in",
-            "The folder the start page lists under On this computer. Without it: your home folder.",
+            "The start page lists it under On this computer. Empty: your home folder.",
             None,
         ),
-        "agent_commands.claude_code" => (
-            "Claude Code",
-            "Your own command that starts Claude Code, like acme-claude. kopling finds Claude Code by it in Rex, and opens new sessions with it. Empty: claude.",
-            None,
-        ),
-        "agent_commands.codex" => (
-            "Codex",
-            "Your own command that starts Codex. Empty: codex.",
-            None,
-        ),
-        "agent_commands.opencode" => (
-            "opencode",
-            "Your own command that starts opencode. Empty: opencode.",
-            None,
-        ),
-        "agent_commands.pi" => ("pi", "Your own command that starts pi. Empty: pi.", None),
+        "agent_commands.claude_code" => ("Claude Code", "", None),
+        "agent_commands.codex" => ("Codex", "", None),
+        "agent_commands.opencode" => ("opencode", "", None),
+        "agent_commands.pi" => ("pi", "", None),
         _ => ("", "", None),
     };
     About {
@@ -232,9 +222,23 @@ impl Plain {
         key == "clone_dir" || key == "repos_dir"
     }
 
-    /// Whether `key` is typed as text: a folder, or a command.
+    /// Whether `key` is typed as a number.
+    pub fn is_number(key: &str) -> bool {
+        matches!(
+            key,
+            "port"
+                | "idle_minutes"
+                | "lsp_timeout"
+                | "notifications.review_request_minutes"
+                | "code_size"
+                | "tab_width"
+                | "fold_lines"
+        )
+    }
+
+    /// Whether `key` is typed as text: a folder, a font, or a command.
     pub fn is_text(key: &str) -> bool {
-        Self::is_folder(key) || key.starts_with("agent_commands.")
+        Self::is_folder(key) || key == "code_font" || key.starts_with("agent_commands.")
     }
 
     /// What an empty field shows: an example, or the agent's own command.
@@ -244,6 +248,7 @@ impl Plain {
             "agent_commands.codex" => "codex",
             "agent_commands.opencode" => "opencode",
             "agent_commands.pi" => "pi",
+            "code_font" => "Fira Code",
             k if Self::is_folder(k) => "~/code",
             _ => "",
         }
@@ -268,20 +273,25 @@ impl Plain {
         }
     }
 
-    /// The hint under it, with its default and when it takes effect.
+    /// Its default in words, like "on", if it has one.
+    pub fn default_words(&self) -> Option<String> {
+        self.default.as_ref().map(|d| match d {
+            Value::Bool(true) => "on".to_string(),
+            Value::Bool(false) => "off".to_string(),
+            Value::String(s) => s.clone(),
+            v => v.to_string(),
+        })
+    }
+
+    /// The hint under it, with when it takes effect. Empty when the name
+    /// says it all.
     pub fn hint(&self) -> String {
         let mut hint = about(&self.key).hint.to_string();
-        if let Some(default) = &self.default {
-            let default = match default {
-                Value::Bool(true) => "on".to_string(),
-                Value::Bool(false) => "off".to_string(),
-                Value::String(s) => s.clone(),
-                v => v.to_string(),
-            };
-            hint += &format!(" Default: {default}.");
-        }
         if self.restart {
-            hint += " Takes effect after Restart Server, in Settings › About.";
+            if !hint.is_empty() {
+                hint.push(' ');
+            }
+            hint += "Takes effect after Restart Server, in Settings › About.";
         }
         hint
     }
@@ -369,17 +379,20 @@ mod tests {
     }
 
     #[test]
-    fn hints_say_the_default_and_the_restart() {
+    fn hints_say_the_restart_and_not_the_default() {
         let mut port = plain("port", None, Some(json!(4747)));
         port.restart = true;
-        assert!(
-            port.hint().ends_with(
-                "Default: 4747. Takes effect after Restart Server, in Settings › About."
-            )
+        assert_eq!(
+            port.hint(),
+            "0 takes any free port. Takes effect after Restart Server, in Settings › About."
         );
-        let lsp = plain("lsp", None, Some(json!(true)));
-        assert!(lsp.hint().ends_with("Default: on."));
-        assert!(!plain("clone_dir", None, None).hint().contains("Default"));
+        assert_eq!(port.default_words().as_deref(), Some("4747"));
+        let mut lsp = plain("lsp_timeout", None, Some(json!(true)));
+        assert_eq!(lsp.hint(), "");
+        assert_eq!(lsp.default_words().as_deref(), Some("on"));
+        lsp.restart = true;
+        assert!(lsp.hint().starts_with("Takes effect"));
+        assert_eq!(plain("clone_dir", None, None).default_words(), None);
         assert_eq!(about("idle_minutes").unit, Some("minutes"));
     }
 
@@ -413,18 +426,27 @@ mod tests {
     /// Every setting a section lists. A new one without words of its
     /// own would show with no name.
     fn listed() -> impl Iterator<Item = &'static str> {
-        [GENERAL, NOTIFICATIONS, LSP, GITHUB, AGENT_COMMANDS]
-            .into_iter()
-            .flatten()
-            .copied()
+        [
+            GENERAL,
+            NOTIFICATIONS,
+            CODE,
+            CANVAS,
+            STANDARD,
+            LSP,
+            GITHUB,
+            AGENT_COMMANDS,
+        ]
+        .into_iter()
+        .flatten()
+        .copied()
     }
 
     #[test]
-    fn every_listed_setting_has_a_name_and_a_hint() {
+    fn every_listed_setting_has_a_name() {
         for key in listed() {
             let about = about(key);
             assert!(!about.name.is_empty(), "{key} has no name");
-            assert!(!about.hint.is_empty(), "{key} has no hint");
+            assert_ne!(about.name, "Setting", "{key} has no name");
             if key.ends_with("_minutes") {
                 assert_eq!(about.unit, Some("minutes"), "{key}");
             }

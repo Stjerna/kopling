@@ -62,6 +62,9 @@ pub(crate) struct Gql {
     pub head_pipeline: Option<Pipeline>,
     #[serde(default)]
     pub approved_by: Option<Nodes<GqlUser>>,
+    /// Only asked for the user's own merge requests, for notifications.
+    #[serde(default)]
+    pub reviewers: Option<Nodes<GqlReviewer>>,
     pub project: Option<GqlProject>,
 }
 
@@ -70,6 +73,28 @@ pub(crate) struct GqlUser {
     pub username: String,
     #[serde(default)]
     pub bot: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GqlReviewer {
+    username: String,
+    merge_request_interaction: Option<Interaction>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Interaction {
+    review_state: Option<String>,
+}
+
+impl GqlReviewer {
+    fn asked_for_changes(&self) -> bool {
+        self.merge_request_interaction
+            .as_ref()
+            .and_then(|i| i.review_state.as_deref())
+            == Some("REQUESTED_CHANGES")
+    }
 }
 
 #[derive(Deserialize)]
@@ -99,7 +124,8 @@ impl Gql {
         }
     }
 
-    /// Who approved it. GitLab takes approvals back on new commits where
+    /// Who approved it, and who asked for changes when the query asks
+    /// for that. GitLab takes approvals back on new commits where
     /// the project says so; those left still count.
     pub(crate) fn reviews(&self) -> Vec<Review> {
         self.approved_by
@@ -110,6 +136,17 @@ impl Gql {
                 state: ReviewState::Approved,
                 outdated: false,
             })
+            .chain(
+                self.reviewers
+                    .iter()
+                    .flat_map(|r| &r.nodes)
+                    .filter(|r| r.asked_for_changes())
+                    .map(|r| Review {
+                        author: r.username.clone(),
+                        state: ReviewState::ChangesRequested,
+                        outdated: false,
+                    }),
+            )
             .collect()
     }
 

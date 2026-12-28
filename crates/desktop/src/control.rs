@@ -226,7 +226,7 @@ pub fn actions(el: Div, asking: bool, cx: &mut Context<Kopling>) -> Div {
 /// still when not `on`.
 pub fn button(
     name: &'static str,
-    label: impl Into<SharedString>,
+    label: impl IntoElement,
     look: Look,
     on: bool,
     pal: Palette,
@@ -255,7 +255,7 @@ pub fn button(
                     _ => el.opacity(0.9),
                 })
             })
-            .child(label.into()),
+            .child(label),
         name,
     )
 }
@@ -274,6 +274,7 @@ pub fn start_button(app: &Entity<Kopling>, job: Option<Job>, pal: Palette) -> St
         Some(Job::Starting | Job::Restarting) => "Starting…",
         _ => "Start server",
     };
+    let label = widgets::steady(label, &["Start server"]);
     let app = app.clone();
     button("start-server", label, Look::Primary, job.is_none(), pal).when(job.is_none(), |el| {
         el.on_click(move |_, window, cx| {

@@ -18,7 +18,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, MoveDown, MoveUp
 use gpui_kit::*;
 
 use super::data::{Row, shown_text};
-use super::{DiffPanel, ROW};
+use super::{DiffPanel, row_height};
 use crate::graph::FileNode;
 use crate::keys::Close;
 use crate::theme::Palette;
@@ -285,7 +285,7 @@ impl DiffPanel {
     pub(crate) fn top_row(&self) -> usize {
         // An offset is zero at the top, and goes down from there.
         let scrolled = -self.scroll.0.borrow().base_handle.offset().y.as_f32();
-        let top = (scrolled / ROW).floor().max(0.0) as usize;
+        let top = (scrolled / row_height()).floor().max(0.0) as usize;
         self.lines().row(top.saturating_sub(self.above()))
     }
 

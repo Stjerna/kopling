@@ -7,6 +7,7 @@ pub mod api;
 pub mod app;
 pub mod canvas;
 pub mod cards;
+pub mod code;
 pub mod comments;
 pub mod control;
 pub mod decor;

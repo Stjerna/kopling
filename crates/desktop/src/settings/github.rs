@@ -248,6 +248,12 @@ impl GitHubPanel {
             (false, true) => "Remove with changes",
             (false, false) => "Remove",
         };
+        // Only one with changes asks again.
+        let others: &[&str] = match w.dirty {
+            true => &["Remove with changes"],
+            false => &["Removing…"],
+        };
+        let label = crate::widgets::steady(label, others);
         let path = w.path.clone();
         let dirty = w.dirty;
         let opened = w

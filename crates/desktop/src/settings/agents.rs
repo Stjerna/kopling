@@ -84,7 +84,7 @@ impl Render for AgentsSection {
                     .child(div().flex().child(toggle))
                     .when(open, |d| {
                         d.child(look::hint(
-                            "If you start an agent with a command of your own, like a wrapper that passes its arguments through, type it here. kopling then finds the agent in Rex and opens new sessions with it.",
+                            "For an agent you start with a command of your own, like a wrapper. kopling finds it in Rex by this command, and opens new sessions with it.",
                             pal,
                         ))
                     }),

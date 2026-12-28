@@ -34,17 +34,15 @@ impl Order {
 pub const HEAD: usize = 2;
 /// Empty slots after each file, before the next one's header.
 pub const GAP: usize = 1;
-/// A file with more changed lines than this starts folded.
-pub const BIG: u32 = 400;
 
 /// Rows a big folded file shows instead of its diff: why it is folded,
 /// and the button that shows it, with room above and under.
 pub const HELD: usize = 3;
 
 /// Whether a file starts folded, before it is folded or opened by hand:
-/// reviewed, or too big to read on the page.
-pub fn starts_folded(changed: u32, reviewed: bool) -> bool {
-    reviewed || changed > BIG
+/// reviewed, or with more changed lines than `most`, unless that is 0.
+pub fn starts_folded(changed: u32, reviewed: bool, most: u32) -> bool {
+    reviewed || (most > 0 && changed > most)
 }
 
 /// A row of the file tree.
@@ -432,10 +430,13 @@ mod tests {
 
     #[test]
     fn reviewed_and_big_files_start_folded() {
-        assert!(!starts_folded(10, false));
-        assert!(starts_folded(10, true));
-        assert!(!starts_folded(BIG, false));
-        assert!(starts_folded(BIG + 1, false));
+        assert!(!starts_folded(10, false, 400));
+        assert!(starts_folded(10, true, 400));
+        assert!(!starts_folded(400, false, 400));
+        assert!(starts_folded(401, false, 400));
+        // 0 folds none for its size.
+        assert!(!starts_folded(9999, false, 0));
+        assert!(starts_folded(10, true, 0));
     }
 
     #[test]

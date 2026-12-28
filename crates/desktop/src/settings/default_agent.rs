@@ -182,7 +182,7 @@ impl Render for DefaultPanel {
             .gap_2()
             .child(look::heading("Default for comments"))
             .child(look::hint(
-                "Comments and the summary go to a new session of this agent in this terminal. It opens with your first comment. You can still pick another session in a canvas.",
+                "Your first comment on a canvas opens a session with these. You can pick another one there.",
                 pal,
             ))
             .child(row("Agent", agents))

@@ -1,5 +1,5 @@
 //! Draws the panel's rows: the sections above the diff, the hunk headers
-//! and their moves, and the lines of code. Every row is `ROW` tall, so
+//! and their moves, and the lines of code. Every row is `row_height` tall, so
 //! the list draws only the rows on screen.
 
 use std::collections::{HashMap, HashSet};
@@ -17,7 +17,7 @@ use super::links::{self, Definitions, Jump, file_name};
 use super::notes;
 use super::sections::{Item, Sections};
 use super::split::{Line, Lines};
-use super::{CODE_SIZE, DiffPanel, Halves, ROW, SIGN_WIDTH};
+use super::{DiffPanel, Halves, SIGN_WIDTH, code_size, row_height};
 use crate::graph::{FileNode, SymbolChange};
 use crate::theme::Palette;
 use crate::widgets::spot;
@@ -144,7 +144,7 @@ pub(super) fn item(
     let Some(line) = ix.checked_sub(look.above) else {
         return match look.sections.items.get(ix) {
             Some(item) => section(ix, item, look).ml(left).w(width).into_any_element(),
-            None => div().h(px(ROW)).into_any_element(),
+            None => div().h(px(row_height())).into_any_element(),
         };
     };
     match (lines.get(line), halves) {
@@ -164,7 +164,7 @@ pub(super) fn item(
             flashed(el, r, look)
         }
         (Some(Line::Pair(old, new)), Some(halves)) => pair_row(at, (old, new), rows, halves, look),
-        _ => div().h(px(ROW)).into_any_element(),
+        _ => div().h(px(row_height())).into_any_element(),
     }
 }
 
@@ -228,7 +228,7 @@ fn pair_row(
     // As wide as the code scrolls, so the list knows how far that is.
     div()
         .w(at.width + halves.over)
-        .h(px(ROW))
+        .h(px(row_height()))
         .flex_none()
         .child(
             div()
@@ -252,7 +252,7 @@ fn half_row(ix: usize, code: &Code, side: Side, sel: Selected, left: Pixels, loo
         _ => sign_cell(ix, code, sign, sign_color, look),
     };
     line_base(
-        div().w_full().h(px(ROW)).flex().items_center(),
+        div().w_full().h(px(row_height())).flex().items_center(),
         code,
         bg,
         look,
@@ -293,7 +293,7 @@ fn flash(el: AnyElement, ix: usize, n: usize, pal: Palette) -> AnyElement {
 
 fn base() -> Div {
     div()
-        .h(px(ROW))
+        .h(px(row_height()))
         .flex()
         .flex_none()
         .items_center()
@@ -678,11 +678,14 @@ fn blame_button(look: &Look) -> Stateful<Div> {
         .cursor_pointer()
         .text_color(if on { pal.accent } else { pal.muted })
         .hover(|el| el.text_color(pal.text))
-        .child(if on && look.blame.is_none() {
-            "Loading…"
-        } else {
-            "Blame"
-        })
+        .child(crate::widgets::steady(
+            if on && look.blame.is_none() {
+                "Loading…"
+            } else {
+                "Blame"
+            },
+            &["Loading…"],
+        ))
         .on_click(look.on(|p, cx| p.toggle_blame(cx)))
 }
 
@@ -693,7 +696,12 @@ type Selected = Option<(std::ops::Range<usize>, bool)>;
 /// A row of the diff or the whole file.
 fn row(ix: usize, row: &Row, sel: Selected, look: &Look) -> AnyElement {
     let pal = look.pal;
-    let base = div().w_full().h(px(ROW)).flex().flex_none().items_center();
+    let base = div()
+        .w_full()
+        .h(px(row_height()))
+        .flex()
+        .flex_none()
+        .items_center();
     match row {
         Row::Gap => base.into_any_element(),
         Row::Hidden {
@@ -709,7 +717,7 @@ fn row(ix: usize, row: &Row, sel: Selected, look: &Look) -> AnyElement {
                 .unwrap_or_default();
             base.bg(pal.surface_2)
                 .px_4()
-                .text_size(px(CODE_SIZE))
+                .text_size(px(13.0))
                 .text_color(pal.muted)
                 .whitespace_nowrap()
                 .child(label)
@@ -720,7 +728,7 @@ fn row(ix: usize, row: &Row, sel: Selected, look: &Look) -> AnyElement {
             base.bg(pal.surface_2)
                 .px_4()
                 .gap(px(10.0))
-                .text_size(px(CODE_SIZE))
+                .text_size(px(13.0))
                 .text_color(pal.muted)
                 .whitespace_nowrap()
                 .child(format!("Lines {from}–{to}"))
@@ -1025,8 +1033,8 @@ fn number(n: Option<u32>, look: &Look) -> Div {
 fn line_base(base: Div, code: &Code, bg: Option<Hsla>, look: &Look) -> Div {
     base.group("line")
         .font_family(look.mono.clone())
-        .text_size(px(CODE_SIZE))
-        .line_height(px(ROW))
+        .text_size(px(code_size()))
+        .line_height(px(row_height()))
         .text_color(look.pal.text)
         .whitespace_nowrap()
         .when_some(bg, |el, bg| el.bg(bg))
@@ -1059,7 +1067,7 @@ fn text_of(ix: usize, code: &Code, sel: Selected, look: &Look) -> Div {
         .children(pieces(ix, code, sel.clone(), look))
         // The line's end, selected, as a browser shows it.
         .when(sel.is_some_and(|(_, on)| on), |el| {
-            el.child(div().w(px(6.0)).h(px(ROW)).bg(look.selection_bg))
+            el.child(div().w(px(6.0)).h(px(row_height())).bg(look.selection_bg))
         })
 }
 

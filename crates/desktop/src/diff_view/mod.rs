@@ -253,8 +253,8 @@ fn blame_text(model: &Model, path: &str) -> &'static str {
     }
 }
 
-/// A button `text` wide, ending `right` canvas pixels from a card's
-/// left: `(x, y, w, h)` from its top left.
+/// A button wide enough for `text`, ending `right` canvas pixels from a
+/// card's left: `(x, y, w, h)` from its top left.
 fn button_ending(right: f32, text: &str) -> (f32, f32, f32, f32) {
     let w = text.chars().count() as f32 * BUTTON_TEXT * 0.62 + 16.0;
     (right - w, (HEAD - BUTTON_H) / 2.0, w, BUTTON_H)
@@ -268,9 +268,10 @@ type ButtonAt = (CardButton, &'static str, (f32, f32, f32, f32));
 /// top left, in canvas pixels. The drawing and the click both use it.
 fn buttons(model: &Model, path: &str, card_w: f32) -> [ButtonAt; 2] {
     let whole_text = button_text(model, path);
-    let whole = button_ending(card_w - 10.0, whole_text);
+    // As wide as the longest each one says, so they stay in place.
+    let whole = button_ending(card_w - 10.0, "Whole file");
     let blame_text = blame_text(model, path);
-    let blame = button_ending(whole.0 - 6.0, blame_text);
+    let blame = button_ending(whole.0 - 6.0, "Loading…");
     [
         (CardButton::Whole, whole_text, whole),
         (CardButton::Blame, blame_text, blame),
@@ -497,12 +498,11 @@ pub fn card(
         fade(pal.surface),
         fade(border),
         BorderStyle::Solid,
-        Some(fade(pal.status(&f.status))),
     );
     // The line under the top row.
     let rule = Bounds::new(
-        point(px(p.x + 4.0 * p.z), px(p.y + HEAD * p.z - 1.0)),
-        size(px(p.w - 5.0 * p.z), px(1.0)),
+        point(px(p.x + 1.0), px(p.y + HEAD * p.z - 1.0)),
+        size(px(p.w - 2.0), px(1.0)),
     );
     out.cards.push(fill(rule, fade(pal.border)));
 
@@ -544,8 +544,8 @@ pub fn card(
         }
         let at =
             |x: f32, w: f32| Bounds::new(point(px(p.x + x * p.z), px(y)), size(px(w * p.z), px(h)));
-        // The row's color, inside the card's left stripe and border.
-        let inner = (p.w / p.z) - 5.0;
+        // The row's color, inside the card's border.
+        let inner = (p.w / p.z) - 2.0;
         let bg = match row {
             CardRow::Code(c) if c.kind == LineKind::Added => Some(pal.added_bg),
             CardRow::Code(c) if c.kind == LineKind::Removed => Some(pal.removed_bg),
@@ -553,20 +553,19 @@ pub fn card(
             _ => None,
         };
         if let Some(bg) = bg {
-            out.cards.push(fill(at(4.0, inner), fade(bg)));
+            out.cards.push(fill(at(1.0, inner), fade(bg)));
         }
-        // A row at the end of a lit line: tinted, with a bar on its left.
+        // A row at the end of a lit line: tinted.
         if lit.contains(&i) {
             out.cards
-                .push(fill(at(4.0, inner), pal.accent.opacity(0.16)));
-            out.cards.push(fill(at(4.0, 3.0), pal.accent));
+                .push(fill(at(1.0, inner), pal.accent.opacity(0.16)));
         }
         // The row a follow landed on, fading.
         if let Some((row, left)) = follow.flash
             && row == i
         {
             out.cards
-                .push(fill(at(4.0, inner), pal.accent.opacity(0.4 * left)));
+                .push(fill(at(1.0, inner), pal.accent.opacity(0.4 * left)));
         }
         // While Ctrl is held: a line under each name a click follows.
         if let (Some((defs, old)), CardRow::Code(c)) = (follow.names, row) {
@@ -697,17 +696,7 @@ fn blame_cell(
 fn top(f: &FileFace, p: &Place, room: f32, marks: &Marks, fonts: &Fonts, pal: &Palette) -> Div {
     let stats = match &f.stats {
         Stats::Binary => div().child("binary"),
-        Stats::Lines { plus, minus } => {
-            let text: SharedString = format!("{plus} {minus}").into();
-            let mut lit = Vec::new();
-            if f.additions > 0 {
-                lit.push((0..plus.len(), pal.added.into()));
-            }
-            if f.deletions > 0 {
-                lit.push((plus.len() + 1..text.len(), pal.removed.into()));
-            }
-            div().child(StyledText::new(text).with_highlights(lit))
-        }
+        Stats::Lines { plus, minus } => cards::line_counts(f, plus, minus, pal),
     };
     let dir = f
         .path
@@ -748,13 +737,7 @@ fn top(f: &FileFace, p: &Place, room: f32, marks: &Marks, fonts: &Fonts, pal: &P
         .items_center()
         .gap(p.s(8.0))
         .children(marks.lead.iter().map(|m| cards::pill(m, p)))
-        .child(
-            div()
-                .flex_none()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(pal.status(&f.status))
-                .child(f.status_label.clone()),
-        )
+        .children(cards::status(f, pal))
         .child(
             name.font_weight(FontWeight::SEMIBOLD)
                 .text_color(name_color),

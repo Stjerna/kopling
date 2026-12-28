@@ -6,6 +6,7 @@
 //!   right.
 //! - `plain.rs`: plain settings like the port: General, Language servers,
 //!   and the clone folder under Accounts.
+//! - `canvas.rs`: the Canvas section.
 //! - `github.rs`: the Accounts section: who is logged in to
 //!   GitHub, change request worktrees, and the clone folder.
 //! - `gitlab.rs`: its GitLab part: who is logged in, and logging in.
@@ -22,6 +23,7 @@
 
 pub mod about;
 pub mod agents;
+pub mod canvas;
 pub mod data;
 pub mod default_agent;
 pub mod dialog;
@@ -29,6 +31,8 @@ pub mod github;
 pub mod gitlab;
 pub mod look;
 pub mod plain;
+#[cfg(all(test, feature = "shot"))]
+mod tests;
 pub mod whats_new;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,6 +55,8 @@ pub enum Section {
     Agents,
     Prompts,
     Theme,
+    /// How code shows: font, size, tabs, whitespace.
+    Code,
     Canvas,
     Standard,
     /// Accounts: GitHub and GitLab logins, worktrees, the clone folder.
@@ -61,83 +67,24 @@ pub enum Section {
     About,
 }
 
-/// Each section: its name, its hint, and the build's modules it needs,
+/// Each section: its name, and the build's modules it needs,
 /// any one of them. None listed: always there.
-pub const SECTIONS: &[(Section, &str, &str, &[&str])] = &[
-    (
-        Section::General,
-        "General",
-        "Port, stopping when idle, updates",
-        &[],
-    ),
-    (
-        Section::Notifications,
-        "Notifications",
-        "What your system tells you, with no tab open",
-        &[],
-    ),
-    (
-        Section::Lsp,
-        "Language servers",
-        "Links found by language servers",
-        &[],
-    ),
-    (Section::Editor, "Editor", "Where files open", &[]),
-    (
-        Section::Agents,
-        "Agents",
-        "Which agents tell kopling when work is ready",
-        &[],
-    ),
-    (
-        Section::Prompts,
-        "Prompts",
-        "What kopling sends to your agent",
-        &[],
-    ),
-    (Section::Theme, "Theme", "Colors of the page", &[]),
-    (
-        Section::Canvas,
-        "Canvas",
-        "How the canvas draws dependencies",
-        &[],
-    ),
-    (
-        Section::Standard,
-        "Standard view",
-        "The order of the files on the page",
-        &[],
-    ),
-    (
-        Section::Accounts,
-        "Accounts",
-        "GitHub and GitLab logins, worktrees, and where repos are cloned",
-        &["github", "gitlab"],
-    ),
-    (
-        Section::Shortcuts,
-        "Keyboard shortcuts",
-        "Every key kopling takes. Or press ?",
-        &[],
-    ),
-    (
-        Section::WhatsNew,
-        "What's new",
-        "The changes in each release",
-        &[],
-    ),
-    (
-        Section::Tutorial,
-        "Tutorial",
-        "A guided tour on a demo project, and the first-run setup",
-        &[],
-    ),
-    (
-        Section::About,
-        "About",
-        "Version, updates, and reporting a bug",
-        &[],
-    ),
+pub const SECTIONS: &[(Section, &str, &[&str])] = &[
+    (Section::General, "General", &[]),
+    (Section::Notifications, "Notifications", &[]),
+    (Section::Lsp, "Language servers", &[]),
+    (Section::Editor, "Editor", &[]),
+    (Section::Agents, "Agents", &[]),
+    (Section::Prompts, "Prompts", &[]),
+    (Section::Theme, "Theme", &[]),
+    (Section::Code, "Code", &[]),
+    (Section::Canvas, "Canvas", &[]),
+    (Section::Standard, "Standard view", &[]),
+    (Section::Accounts, "Accounts", &["github", "gitlab"]),
+    (Section::Shortcuts, "Keyboard shortcuts", &[]),
+    (Section::WhatsNew, "What's new", &[]),
+    (Section::Tutorial, "Tutorial", &[]),
+    (Section::About, "About", &[]),
 ];
 
 /// Whether a section that needs one of `needs` is in a build with
@@ -164,6 +111,7 @@ impl Section {
             Section::Agents => "agents",
             Section::Prompts => "prompts",
             Section::Theme => "theme",
+            Section::Code => "code",
             Section::Canvas => "canvas",
             Section::Standard => "standard",
             Section::Accounts => "accounts",
@@ -232,8 +180,8 @@ pub fn slot(section: Section) -> Option<MakeView> {
         Section::Agents => Some(agents::view),
         Section::Prompts => Some(crate::prompts::panel::view),
         Section::Theme => Some(crate::themes::panel::view),
-        // Dependency flow: when the canvas draws moving dots.
-        Section::Canvas => None,
+        Section::Code => Some(|s, w, cx| plain::view(s, data::CODE, w, cx)),
+        Section::Canvas => Some(canvas::view),
         Section::Standard => Some(crate::standard::settings::view),
         Section::Accounts => Some(github::view),
         Section::Shortcuts => Some(crate::shortcuts::panel::view),
@@ -301,6 +249,10 @@ impl Model {
 /// The dialog, for `Tab::dialog`. Settings closed by Esc or a click
 /// outside drops its view on the next draw.
 pub fn dialog_of(model: &Entity<Model>, cx: &App) -> Option<AnyElement> {
+    // Connect, picked in it, shows in its place.
+    if crate::github::showing(cx) {
+        return None;
+    }
     let d = model.read(cx).settings.dialog.clone()?;
     // Cached, in a box that holds its place: it draws again only when it
     // changes, not each frame the canvas moves.
@@ -360,7 +312,7 @@ pub fn note_heard() -> bool {
 pub fn follow<T: 'static>(server: Server, cx: &mut Context<T>) {
     crate::themes::load(&server, cx);
     crate::shortcuts::load(&server, cx);
-    load_auto_zoom(&server, cx);
+    load_plain(&server, cx);
     cx.spawn(async move |_, cx| {
         let mut seen = HEARD.load(Ordering::Relaxed);
         loop {
@@ -381,7 +333,7 @@ pub fn follow<T: 'static>(server: Server, cx: &mut Context<T>) {
 pub fn heard(server: &Server, cx: &mut App) {
     crate::themes::load(server, cx);
     crate::shortcuts::load(server, cx);
-    load_auto_zoom(server, cx);
+    load_plain(server, cx);
     let n = cx.try_global::<Changed>().map_or(0, |c| c.0);
     cx.set_global(Changed(n + 1));
 }
@@ -404,30 +356,37 @@ pub fn auto_zoom(cx: &App) -> bool {
     cx.try_global::<AutoZoom>().is_none_or(|a| a.0)
 }
 
-/// Reads `auto_zoom` from the server, off the main thread.
-fn load_auto_zoom(server: &Server, cx: &mut App) {
+/// Reads the plain settings the app itself follows, off the main thread.
+fn load_plain(server: &Server, cx: &mut App) {
     let server = server.clone();
     let work = cx.background_spawn(async move { crate::api::settings::get(&server) });
     cx.spawn(async move |cx| {
         let Ok(status) = work.await else { return };
-        let on = status
-            .settings
-            .iter()
-            .find(|s| s.key == "auto_zoom")
-            .and_then(|s| s.value.as_ref().or(s.default.as_ref()))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true);
-        cx.update(|cx| cx.set_global(AutoZoom(on)));
+        cx.update(|cx| apply(&status, cx));
     })
     .detach();
 }
 
+/// Follows what `status` says: the zoom to a picked card, and how code
+/// shows.
+pub fn apply(status: &data::Status, cx: &mut App) {
+    let on = status
+        .settings
+        .iter()
+        .find(|s| s.key == "auto_zoom")
+        .and_then(|s| s.shown())
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    cx.set_global(AutoZoom(on));
+    crate::code::set(crate::code::Code::read(status), cx);
+}
+
 #[cfg(test)]
-mod tests {
+mod section_tests {
     use super::{SECTIONS, Section, built_in};
 
     fn needs(section: Section) -> &'static [&'static str] {
-        SECTIONS.iter().find(|(s, ..)| *s == section).unwrap().3
+        SECTIONS.iter().find(|(s, ..)| *s == section).unwrap().2
     }
 
     #[test]

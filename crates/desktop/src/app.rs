@@ -962,7 +962,10 @@ impl Render for Kopling {
         });
         let showing = whats_new.is_some();
         // The first-run setup: Esc ends it, as **Skip setup** does.
-        let onboarding = self.onboarding.clone().map(|o| {
+        // One dialog at a time: while Connect or Clone shows, the one it
+        // came from waits, and is back when that closes.
+        let covered = crate::github::showing(cx);
+        let onboarding = self.onboarding.clone().filter(|_| !covered).map(|o| {
             let end = o.clone();
             div()
                 .absolute()
@@ -980,7 +983,7 @@ impl Render for Kopling {
         });
         // Esc closes it. A start tab has no Close key, as a repo tab has,
         // so it takes Esc itself, before a text field in it does.
-        let settings = self.settings.clone().map(|d| {
+        let settings = self.settings.clone().filter(|_| !covered).map(|d| {
             div()
                 .absolute()
                 .inset_0()
@@ -1077,7 +1080,6 @@ impl Render for Kopling {
                     .filter(|_| !showing && self.onboarding.is_none()),
             )
             .map(|el| crate::control::actions(el, self.control.asking_stop, cx))
-            // The first-run setup, under GitHub's connect dialog.
             .children(onboarding)
             .children(crate::github::dialog(pal, cx))
             .children(crate::control::note(&cx.entity(), &self.control, pal))

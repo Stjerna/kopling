@@ -6,11 +6,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::extract::{Json, State};
+use axum::http::StatusCode;
+use axum::response::Response;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use serde::{Deserialize, Serialize};
 
+use crate::api::respond;
 use crate::background::TabGuard;
-use crate::desktop::{Pull, ToApp};
+use crate::desktop::{Place, Pull, ToApp};
+use crate::inbox::{self, Mark};
 use crate::state::AppState;
 
 /// What the app is asked to open: `repos` together on one canvas.
@@ -32,6 +36,9 @@ struct Open {
 /// an app that knows only one.
 #[derive(Serialize)]
 struct Notify {
+    id: u64,
+    time: i64,
+    place: Place,
     title: String,
     body: String,
     repo: Option<PathBuf>,
@@ -40,9 +47,10 @@ struct Notify {
     pull: Option<Pull>,
 }
 
-/// The app listens here while it runs. It hears `open` with the repos
-/// to open or show, together in one tab, `notify` with a notification
-/// to show, and `bye` when the server stops, or `bye` with
+/// The app listens here while it runs. It hears `notifications` first,
+/// with every one kept, for its bell. Then `open` with the repos to open
+/// or show, together in one tab, `notify` with a notification to show,
+/// `read` when one was clicked elsewhere, and `bye` when the server stops, or `bye` with
 /// `replaced` when a newer app listens instead. It counts as a tab, so
 /// the server doesn't stop while the app is open.
 pub(super) async fn listen(
@@ -60,7 +68,7 @@ pub(super) async fn listen(
             self.state.desktop.leave(self.id);
         }
     }
-    let (id, rx) = state.desktop.listen();
+    let (id, rx) = state.desktop.listen(inbox::read);
     let start = Listening {
         _tab: TabGuard::new(state.clone()),
         state,
@@ -101,21 +109,21 @@ pub(super) async fn listen(
 /// The event's name and data for `message`.
 fn event(message: ToApp) -> (&'static str, String) {
     let (name, data) = match message {
-        ToApp::Notify {
-            title,
-            body,
-            repos,
-            pull,
-        } => {
+        ToApp::Notify(saved, place) => {
             let notify = Notify {
-                title,
-                body,
-                repo: repos.first().cloned(),
-                repos,
-                pull,
+                id: saved.id,
+                time: saved.time,
+                place,
+                title: saved.title,
+                body: saved.body,
+                repo: saved.repos.first().cloned(),
+                repos: saved.repos,
+                pull: saved.pull,
             };
             ("notify", serde_json::to_value(notify))
         }
+        ToApp::Bell(list) => ("notifications", serde_json::to_value(list)),
+        ToApp::Read(id) => ("read", Ok(serde_json::json!({ "id": id }))),
         ToApp::Open(repos) => {
             // None only brings the app to the front; no repos asks for
             // the picker.
@@ -182,6 +190,24 @@ pub(super) async fn pulls(
     Json(serde_json::json!({}))
 }
 
+#[derive(Deserialize)]
+pub(super) struct Marked {
+    ids: Vec<u64>,
+    mark: Mark,
+}
+
+/// The app says which notifications you read, or removed from its bell.
+pub(super) async fn mark(Json(body): Json<Marked>) -> Response {
+    respond(
+        tokio::task::spawn_blocking(move || {
+            inbox::mark(&body.ids, body.mark)?;
+            Ok(serde_json::json!({}))
+        })
+        .await,
+        StatusCode::INTERNAL_SERVER_ERROR,
+    )
+}
+
 /// The repo's root, so the app finds the tab it already has.
 fn root_of(path: &Path) -> Option<PathBuf> {
     kopling_git::repo_root(&kopling_git::open_repo(path).ok()?).ok()
@@ -219,13 +245,24 @@ mod tests {
         assert_eq!(name, "open");
         assert_eq!(open, json!({"repo": "/a", "repos": ["/a"], "pick": false}));
 
-        let (name, notify) = sent(ToApp::Notify {
+        let saved = inbox::Saved {
+            id: 9,
             title: "t".into(),
             body: "b".into(),
+            time: 1000,
+            read: false,
             repos: vec![PathBuf::from("/a")],
             pull: Some(pull()),
-        });
+        };
+        let (name, list) = sent(ToApp::Bell(vec![saved.clone()]));
+        assert_eq!(name, "notifications");
+        assert_eq!(list[0]["id"], 9);
+        assert_eq!(list[0]["read"], false);
+        let (name, notify) = sent(ToApp::Notify(saved, Place::Both));
         assert_eq!(name, "notify");
+        assert_eq!(notify["id"], 9);
+        assert_eq!(notify["time"], 1000);
+        assert_eq!(notify["place"], "both");
         assert_eq!(
             notify["pull"],
             json!({"kind": "github", "host": "github.com", "repo": "me/app", "number": 42})

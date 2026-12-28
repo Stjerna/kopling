@@ -22,8 +22,8 @@ use gpui_kit::*;
 
 use super::logic::{self, Entry, HEAD, Layout, Slot};
 use super::{Go, Router};
-use crate::diff::scrolling::{ListGlide, page_of as page_height};
-use crate::diff::{DiffPanel, Embed, Frame, ROW};
+use crate::diff::scrolling::{ListGlide, keep_row, page_of as page_height};
+use crate::diff::{DiffPanel, Embed, Frame, row_height};
 use crate::graph::{DiffRange, FileNode};
 use crate::keys::{
     self, ArrowNextFile, ArrowPreviousFile, Bottom, FindInFile, NextFile, OpenInEditor, PageDown,
@@ -183,6 +183,8 @@ pub struct Page {
     glide: ListGlide,
     /// The files show side by side now. Their panels read it.
     split: Rc<Cell<bool>>,
+    /// How tall the rows were when it last drew.
+    row_h: f32,
     /// What the files outside the change were opened on.
     compared: Compared,
     /// The file at the top, as last told to the model.
@@ -227,6 +229,7 @@ impl Page {
             trail: Vec::new(),
             glide: ListGlide::default(),
             split: Rc::default(),
+            row_h: row_height(),
             compared: Compared::default(),
             current: None,
             tree_scroll: ScrollHandle::new(),
@@ -336,7 +339,8 @@ impl Page {
         }
         let m = self.model.read(cx);
         let changed = m.file(&b.path).map_or(0, |f| f.additions + f.deletions);
-        logic::starts_folded(changed, m.reviewed_set().contains(&b.path))
+        let most = crate::code::of(cx).fold;
+        logic::starts_folded(changed, m.reviewed_set().contains(&b.path), most)
     }
 
     /// Whether block `b` is folded for its size: not by hand, and not
@@ -409,15 +413,15 @@ impl Page {
         let base = self.scroll.0.borrow().base_handle.clone();
         // An offset is zero at the top, and goes down from there.
         let scrolled = -base.offset().y.as_f32();
-        let top = (scrolled / ROW).floor().max(0.0) as usize;
-        let into = scrolled - top as f32 * ROW;
+        let top = (scrolled / row_height()).floor().max(0.0) as usize;
+        let into = scrolled - top as f32 * row_height();
         let kept = layout.kept_slot(&self.layout, top);
         self.layout = layout;
         for (i, b) in self.blocks.iter().enumerate() {
             b.start.set(self.layout.body_start(i));
         }
         if keep && let Some(slot) = kept.filter(|&s| s != top) {
-            let y = -(px(slot as f32 * ROW) + px(into));
+            let y = -(px(slot as f32 * row_height()) + px(into));
             let (from, to) = (base.offset(), point(base.offset().x, y));
             base.set_offset(to);
             self.glide.shift(from, to);
@@ -431,8 +435,8 @@ impl Page {
         let height = base.bounds().size.height.as_f32();
         let height = if height > 0.0 { height } else { 1200.0 };
         let scrolled = -base.offset().y.as_f32();
-        let from = ((scrolled - height) / ROW).max(0.0) as usize;
-        let to = ((scrolled + height * 2.0) / ROW) as usize;
+        let from = ((scrolled - height) / row_height()).max(0.0) as usize;
+        let to = ((scrolled + height * 2.0) / row_height()) as usize;
         let mut made = false;
         for i in self.layout.files_within(from, to) {
             if i >= self.blocks.len() {
@@ -499,7 +503,9 @@ impl Page {
     fn top_slot(&self) -> usize {
         let base = self.scroll.0.borrow().base_handle.clone();
         let scrolled = -base.offset().y.as_f32();
-        ((scrolled + ROW / 2.0) / ROW).floor().max(0.0) as usize
+        ((scrolled + row_height() / 2.0) / row_height())
+            .floor()
+            .max(0.0) as usize
     }
 
     /// The file at the top of the list.
@@ -649,7 +655,7 @@ impl Page {
     /// The spot at the top of the list. `None` with no files.
     fn place(&self) -> Option<Place> {
         let scrolled = -self.scroll.0.borrow().base_handle.offset().y.as_f32();
-        let slot = (scrolled / ROW).floor().max(0.0) as usize;
+        let slot = (scrolled / row_height()).floor().max(0.0) as usize;
         let top = slot.min(self.layout.total.checked_sub(1)?);
         let file = self.layout.file_at(top)?;
         let b = self.blocks.get(file)?;
@@ -658,7 +664,7 @@ impl Page {
             visit: b.visit,
             below: top - self.layout.starts[file],
             into: if top == slot {
-                scrolled - slot as f32 * ROW
+                scrolled - slot as f32 * row_height()
             } else {
                 0.0
             },
@@ -678,7 +684,7 @@ impl Page {
             true => (place.below, place.into),
             false => (0, 0.0),
         };
-        Some(-px((start + below) as f32 * ROW + into))
+        Some(-px((start + below) as f32 * row_height() + into))
     }
 
     /// Scrolls by `dy` pixels, gliding there.
@@ -824,7 +830,7 @@ fn threads_mark(n: usize, pal: Palette) -> Option<Div> {
 /// Row `k` of a big folded file's [`logic::HELD`]: its middle one says
 /// why it is folded, with **Show diff**.
 fn held_row(k: usize, head: &Head, page: &WeakEntity<Page>, pal: Palette) -> Div {
-    let row = div().h(px(ROW));
+    let row = div().h(px(row_height()));
     if k != logic::HELD / 2 {
         return row;
     }
@@ -906,11 +912,14 @@ fn header(
                 .cursor_pointer()
                 .text_color(if head.reviewed { pal.added } else { pal.muted })
                 .hover(|el| el.text_color(pal.text))
-                .child(if head.reviewed {
-                    "✓ Reviewed"
-                } else {
-                    "Reviewed"
-                })
+                .child(crate::widgets::steady(
+                    if head.reviewed {
+                        "✓ Reviewed"
+                    } else {
+                        "Reviewed"
+                    },
+                    &["✓ Reviewed"],
+                ))
                 .on_click(move |_, _, cx| {
                     let _ = page.update(cx, |p, cx| p.set_reviewed(&path, on, cx));
                 }),
@@ -990,16 +999,20 @@ fn header(
                     .flex_none()
                     .gap_1()
                     .text_size(px(12.0))
-                    .child(
-                        div()
-                            .text_color(pal.added)
-                            .child(format!("+{}", head.added)),
-                    )
-                    .child(
-                        div()
-                            .text_color(pal.removed)
-                            .child(format!("−{}", head.removed)),
-                    ),
+                    .when(head.added > 0, |el| {
+                        el.child(
+                            div()
+                                .text_color(pal.added)
+                                .child(format!("+{}", head.added)),
+                        )
+                    })
+                    .when(head.removed > 0, |el| {
+                        el.child(
+                            div()
+                                .text_color(pal.removed)
+                                .child(format!("−{}", head.removed)),
+                        )
+                    }),
             )
         })
         .when(!head.folded && head.has_notes, |el| {
@@ -1147,9 +1160,7 @@ impl Page {
                                     .child(mark),
                             )
                         })
-                        // A new file has no removed lines, and a deleted
-                        // one no added ones.
-                        .when(mark != "Deleted", |el| {
+                        .when(added > 0, |el| {
                             el.child(
                                 div()
                                     .flex_none()
@@ -1158,7 +1169,7 @@ impl Page {
                                     .child(format!("+{added}")),
                             )
                         })
-                        .when(mark != "New", |el| {
+                        .when(removed > 0, |el| {
                             el.child(
                                 div()
                                     .flex_none()
@@ -1257,7 +1268,10 @@ impl Page {
                                 .font_weight(FontWeight::NORMAL)
                                 .cursor_pointer()
                                 .hover(|el| el.text_color(pal.text))
-                                .child(if all_folded { "Open all" } else { "Fold all" })
+                                .child(crate::widgets::steady(
+                                    if all_folded { "Open all" } else { "Fold all" },
+                                    &["Open all", "Fold all"],
+                                ))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.fold_all(!all_folded, cx)
                                 })),
@@ -1284,6 +1298,7 @@ impl Render for Page {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pal = Palette::of(window);
         let mono = cx.theme().mono_font_family.clone();
+        keep_row(&self.scroll, &mut self.row_h);
         self.sync_split(cx);
         self.relayout(true, cx);
         if self.make_panels(cx) {
@@ -1318,7 +1333,7 @@ impl Render for Page {
             .height
             .as_f32();
         // Folded, it is only a header and the room after it.
-        let tail = ((height / ROW).ceil() as usize).saturating_sub(HEAD + logic::GAP);
+        let tail = ((height / row_height()).ceil() as usize).saturating_sub(HEAD + logic::GAP);
         let count = layout.total + tail;
         let (picked, split) = (self.model.read(cx).standard.side_by_side, self.split.get());
         let list = uniform_list("standard-rows", count, move |range, window, cx| {
@@ -1337,17 +1352,17 @@ impl Render for Page {
             range
                 .map(|i| match layout.slot(i) {
                     Some(Slot::Head { file, k: 0 }) => div()
-                        .h(px(ROW))
+                        .h(px(row_height()))
                         .ml(left)
                         .w(width)
                         .relative()
                         .child(
                             div()
                                 .absolute()
-                                .top(px(ROW * 0.5))
+                                .top(px(row_height() * 0.5))
                                 .left_0()
                                 .right_0()
-                                .h(px(ROW * 1.5))
+                                .h(px(row_height() * 1.5))
                                 .child(spot(
                                     header(
                                         &list_heads[file],
@@ -1376,7 +1391,7 @@ impl Render for Page {
                                 .into_any_element(),
                             Some(frame) => frame.item(i, left, width, first),
                             None => div()
-                                .h(px(ROW))
+                                .h(px(row_height()))
                                 .ml(left)
                                 .w(width)
                                 .px_4()
@@ -1405,7 +1420,7 @@ impl Render for Page {
                     }
                     // The file's bottom edge, when it isn't folded.
                     Some(Slot::Gap { file }) if layout.counts[file] > 0 => div()
-                        .h(px(ROW))
+                        .h(px(row_height()))
                         .child(
                             div()
                                 .ml(left)
@@ -1418,7 +1433,7 @@ impl Render for Page {
                                 .rounded_b(px(ROUND)),
                         )
                         .into_any_element(),
-                    _ => div().h(px(ROW)).into_any_element(),
+                    _ => div().h(px(row_height())).into_any_element(),
                 })
                 .collect::<Vec<_>>()
         })
@@ -1435,7 +1450,7 @@ impl Render for Page {
                 .top_0()
                 .left(px(INSET))
                 .right(px(INSET))
-                .h(px(ROW * 1.5))
+                .h(px(row_height() * 1.5))
                 .bg(pal.bg)
                 .child(header(
                     &heads[f],

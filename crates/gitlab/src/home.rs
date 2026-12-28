@@ -96,6 +96,32 @@ pub fn review_requested(host: &str, narrow: &Narrow) -> Result<Vec<HomePullReque
     Ok(waiting.into_iter().filter(|pr| narrow.keeps(pr)).collect())
 }
 
+/// Only the open merge requests the user opened, with who approved them
+/// or asked for changes. The lists elsewhere don't ask GitLab for the
+/// second.
+pub fn authored(host: &str) -> Result<Vec<HomePullRequest>> {
+    let query = format!(
+        "query {{ currentUser {{ \
+         authoredMergeRequests(state: opened, first: {MAX_MERGE_REQUESTS}, sort: UPDATED_DESC) {{ nodes {{ {MR_FIELDS} \
+         reviewers {{ nodes {{ username mergeRequestInteraction {{ reviewState }} }} }} }} }} }} }}"
+    );
+    parse_authored(host, graphql(host, &query, &[])?)
+}
+
+fn parse_authored(host: &str, mut data: serde_json::Value) -> Result<Vec<HomePullRequest>> {
+    let mut user = data["currentUser"].take();
+    if user.is_null() {
+        bail!("not logged in to GitLab on {host}");
+    }
+    let list: Nodes<Gql> = serde_json::from_value(user["authoredMergeRequests"].take())
+        .context("could not read the merge requests from glab")?;
+    Ok(list
+        .nodes
+        .into_iter()
+        .map(|mr| home_item(host, mr))
+        .collect())
+}
+
 /// The merge requests waiting for the user's review, and theirs: one
 /// GraphQL call.
 fn both(host: &str) -> Result<(Vec<HomePullRequest>, Vec<HomePullRequest>)> {
@@ -203,6 +229,30 @@ mod tests {
             "author": {"username": author, "bot": bot}, "headPipeline": {"status": "SUCCESS"},
             "approvedBy": {"nodes": []}, "project": {"fullPath": "g/sub/app"}
         })
+    }
+
+    #[test]
+    fn your_merge_requests_say_who_approved_and_who_asked_for_changes() {
+        let data = serde_json::json!({"currentUser": {"authoredMergeRequests": {"nodes": [{
+            "iid": "3", "title": "Mine", "webUrl": "u", "author": {"username": "me"},
+            "headPipeline": null, "project": {"fullPath": "group/app"},
+            "approvedBy": {"nodes": [{"username": "ann"}]},
+            "reviewers": {"nodes": [
+                {"username": "ann", "mergeRequestInteraction": {"reviewState": "APPROVED"}},
+                {"username": "bob", "mergeRequestInteraction": {"reviewState": "REQUESTED_CHANGES"}},
+                {"username": "cy", "mergeRequestInteraction": null}
+            ]}
+        }]}}});
+        let all = parse_authored("gitlab.com", data).unwrap();
+        let reviews: Vec<_> = all[0]
+            .reviews
+            .iter()
+            .map(|r| (r.author.as_str(), r.state))
+            .collect();
+        use kopling_hosts::ReviewState::{Approved, ChangesRequested};
+        assert_eq!(reviews, [("ann", Approved), ("bob", ChangesRequested)]);
+        let none = serde_json::json!({ "currentUser": null });
+        assert!(parse_authored("gitlab.com", none).is_err());
     }
 
     #[test]

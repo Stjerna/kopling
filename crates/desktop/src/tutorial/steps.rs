@@ -164,7 +164,7 @@ pub fn part1() -> Vec<Step> {
         step(
             T::Spot("side:files"),
             "Close-up",
-            "Press Z to read the diff first. The panel opens wide, and the canvas shows only this file and the files it links to. Z again shows all.",
+            "Press Z to read the diff first. The panel opens wide, and the canvas shows only this file and the files next to it. Z again shows all.",
             S::Open(SCALE),
         ),
         step(
@@ -218,13 +218,13 @@ pub fn part1() -> Vec<Step> {
         step(
             T::Spot("standard"),
             "Standard or Canvas",
-            "Standard shows every file's changes on one long page, with the files in a tree. Canvas shows them as cards with their links. V switches. In Standard, B puts old and new code side by side.",
+            "Standard shows every file's changes on one long page, with the files in a tree. Canvas shows them as cards with their dependencies. V switches. In Standard, B puts old and new code side by side.",
             S::Canvas,
         ),
         step(
             T::Spot("grouping"),
             "Views",
-            "B steps through Flow, Folders and Diff: cards along their links, a box per folder, or each card's code.",
+            "B steps through Flow, Folders and Diff: cards along their dependencies, a box per folder, or each card's code.",
             S::Canvas,
         ),
         step(

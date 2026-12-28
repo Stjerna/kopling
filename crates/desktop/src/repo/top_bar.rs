@@ -43,9 +43,8 @@ pub fn top_bar(model: &Entity<Model>, width: f32, pal: Palette, cx: &App) -> Div
     SHORT_NOW.with(|s| s.set(short));
     let m = model.read(cx);
     let repo = m.repo();
-    // In a narrow window the Standard view's tree has them alone: its
-    // switch takes the room.
-    let totals = m.graph.as_ref().filter(|_| !(short && m.standard.on));
+    // The Standard view has them over its file tree.
+    let totals = m.graph.as_ref().filter(|_| !m.standard.on);
     let totals = totals.map(|g| {
         let n = g.files.len();
         let added: u32 = g.files.iter().map(|f| f.additions).sum();

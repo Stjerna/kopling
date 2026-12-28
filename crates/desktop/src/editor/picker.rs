@@ -250,7 +250,7 @@ fn radio(on: bool, pal: Palette) -> Div {
 /// A small button; `primary` is filled.
 fn action(
     id: &'static str,
-    label: &'static str,
+    label: impl IntoElement,
     primary: bool,
     enabled: bool,
     pal: Palette,
@@ -438,11 +438,14 @@ impl Render for EditorPicker {
                     .child(
                         action(
                             "editor-use",
-                            if self.saving {
-                                "Saving…"
-                            } else {
-                                "Use this editor"
-                            },
+                            crate::widgets::steady(
+                                if self.saving {
+                                    "Saving…"
+                                } else {
+                                    "Use this editor"
+                                },
+                                &["Use this editor"],
+                            ),
                             true,
                             enabled,
                             pal,

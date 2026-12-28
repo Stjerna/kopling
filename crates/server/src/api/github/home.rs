@@ -37,15 +37,31 @@ pub(crate) fn review_requested() -> Result<Vec<HomePullRequest>> {
     for host in hosts()? {
         all.extend(home::review_requested(&host, &filters)?);
     }
+    find_copies(&mut all);
+    Ok(all)
+}
+
+/// Your own open pull requests on every host, with their reviews and
+/// their repo's copy here. For notifications.
+pub(crate) fn authored() -> Result<Vec<HomePullRequest>> {
+    let mut all = Vec::new();
+    for host in hosts()? {
+        all.extend(home::authored(&host)?);
+    }
+    find_copies(&mut all);
+    Ok(all)
+}
+
+/// Fills in each pull request's repo's copy here.
+fn find_copies(all: &mut [HomePullRequest]) {
     let wanted: Vec<_> = all
         .iter()
         .map(|pr| (pr.host.as_str(), pr.repo.as_str()))
         .collect();
     let copies = clones::local_copies(clone_dir().as_deref(), &wanted);
-    for pr in &mut all {
+    for pr in all {
         pr.local = clones::find(&copies, &pr.host, &pr.repo);
     }
-    Ok(all)
 }
 
 pub(super) async fn repos() -> Response {

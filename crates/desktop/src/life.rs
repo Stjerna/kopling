@@ -17,6 +17,7 @@ use crate::app::Kopling;
 use crate::handoff::Asked;
 use crate::keys::{Hide, NewTab, OpenRepo, OpenSettings, Quit};
 use crate::menu_bar::{HideOthers, ShowAll};
+use crate::notifications::Place;
 use crate::server::Server;
 use crate::{notifications, status, titlebar};
 
@@ -170,6 +171,7 @@ pub(crate) fn heard(asked: Asked, cx: &mut App) {
     match asked {
         Asked::Server(server) => {
             cx.set_global(known(&server));
+            crate::inbox::use_server(server.clone(), cx);
             with_kopling(cx, |this, window, cx| this.use_server(server, window, cx));
         }
         Asked::Stopped => {
@@ -215,11 +217,17 @@ pub(crate) fn heard(asked: Asked, cx: &mut App) {
             cx.activate(true);
         }
         Asked::Notify(notify) => {
-            let n = notifications::next();
-            notifications::show(&notify, n, cx);
-            crate::inbox::add(&notify, n, cx);
+            let n = notify.id.unwrap_or_else(notifications::next);
+            if notify.place != Place::Bell {
+                notifications::show(&notify, n, cx);
+            }
+            if notify.place != Place::Popup {
+                crate::inbox::add(&notify, n, cx);
+            }
             status::unseen(cx);
         }
+        Asked::Bell(list) => crate::inbox::load(list, cx),
+        Asked::Read(id) => crate::inbox::read(id, cx),
     }
 }
 

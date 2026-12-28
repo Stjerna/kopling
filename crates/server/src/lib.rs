@@ -22,6 +22,7 @@ mod editor;
 #[cfg(feature = "github")]
 mod github;
 mod guard;
+mod inbox;
 mod log_errors;
 mod notify;
 mod onboarding;
@@ -170,12 +171,7 @@ pub async fn run(config: Config, on_ready: impl FnOnce(&str)) -> Result<()> {
         tokio::spawn(background::stop_when_idle(state.clone()));
     }
     tokio::spawn(watch::run(state.clone()));
-    tokio::spawn(notify::run(
-        state.clone(),
-        Arc::new(notify::System {
-            state: state.clone(),
-        }),
-    ));
+    let notifier = tokio::spawn(notify::run(state.clone()));
     on_ready(&server_url(state.port));
     let mut stopped = state.shutdown.clone();
     let stop = state.stop.clone();
@@ -193,6 +189,8 @@ pub async fn run(config: Config, on_ready: impl FnOnce(&str)) -> Result<()> {
     if let Some(file) = &info_file {
         background::remove_info(file, std::process::id());
     }
+    // It saves what it has seen, for the next start.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), notifier).await;
     served?;
     // Dropping the pools shuts the language servers down.
     drop(state);

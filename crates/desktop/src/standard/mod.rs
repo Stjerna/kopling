@@ -128,7 +128,10 @@ pub fn button(model: &Entity<Model>, pal: Palette, cx: &App) -> Option<Div> {
     let model = model.clone();
     let notes = [
         ("Every file's changes on one long page", "toggle-standard"),
-        ("The files as cards, with their links", "toggle-standard"),
+        (
+            "The files as cards, with their dependencies",
+            "toggle-standard",
+        ),
     ];
     Some(toggles_noted(
         "standard",

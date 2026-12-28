@@ -1,5 +1,6 @@
-//! The bell at the end of the tab bar: every notification the app heard
-//! since it started, newest first, on every system. A red count on the
+//! The bell at the end of the tab bar: the last notifications, newest
+//! first, on every system. The server keeps them: the app gets the list
+//! when it finds the server, and says what you read and removed. A red count on the
 //! bell, and on a Mac on the Dock icon too, says how many are unread.
 //! Clicking one does what clicking the system notification does: shows
 //! its repos, or opens its pull request.
@@ -14,8 +15,12 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
+use serde::Deserialize;
+
+use crate::api::desktop::{self, Mark};
 use crate::handoff::{Asked, Open, Pull};
 use crate::notifications::Notify;
+use crate::server::Server;
 use crate::theme::Palette;
 use crate::widgets::{spot, with_popover};
 
@@ -26,14 +31,74 @@ pub struct Target {
     pub pull: Option<Pull>,
 }
 
+/// One notification as the server keeps it.
+#[derive(Debug, PartialEq, Deserialize)]
+pub struct Saved {
+    pub id: u64,
+    pub title: String,
+    pub body: String,
+    pub time: i64,
+    pub read: bool,
+    pub repos: Vec<String>,
+    #[serde(default)]
+    pub pull: Option<Pull>,
+}
+
 /// The app's notifications, and whether the bell's panel is open.
 #[derive(Default)]
 pub struct Inbox {
     pub list: list::List<Target>,
     pub open: bool,
+    /// Keeps the list. None until it is found.
+    server: Option<Server>,
 }
 
 impl Global for Inbox {}
+
+/// The server that keeps the list now.
+pub fn use_server(server: Server, cx: &mut App) {
+    cx.default_global::<Inbox>().server = Some(server);
+}
+
+/// The server's list, in place of the app's.
+pub fn load(saved: Vec<Saved>, cx: &mut App) {
+    let entries = saved.into_iter().map(|s| list::Entry {
+        n: s.id,
+        title: s.title,
+        body: s.body,
+        time: s.time,
+        read: s.read,
+        open: Target {
+            repos: s.repos,
+            pull: s.pull,
+        },
+    });
+    cx.default_global::<Inbox>().list = list::List::of(entries.collect());
+    changed(cx);
+}
+
+/// Tells the server what you did with notifications `ids`. An older one
+/// keeps no list, and answers with an error.
+fn tell(ids: Vec<u64>, mark: Mark, cx: &mut App) {
+    let Some(server) = cx.default_global::<Inbox>().server.clone() else {
+        return;
+    };
+    if ids.is_empty() {
+        return;
+    }
+    cx.background_spawn(async move {
+        if let Err(e) = desktop::mark(&server, &ids, mark) {
+            kopling_log::warn!("couldn't save the notifications: {e:#}");
+        }
+    })
+    .detach();
+}
+
+/// The numbers of every notification.
+fn all(cx: &mut App) -> Vec<u64> {
+    let list = &cx.default_global::<Inbox>().list;
+    list.entries().iter().map(|e| e.n).collect()
+}
 
 /// A notification came, numbered `n` as its system notification.
 pub fn add(notify: &Notify, n: u64, cx: &mut App) {
@@ -45,7 +110,7 @@ pub fn add(notify: &Notify, n: u64, cx: &mut App) {
         n,
         notify.title.clone(),
         notify.body.clone(),
-        crate::comments::time::now(),
+        notify.time.unwrap_or_else(crate::comments::time::now),
         target,
     );
     changed(cx);
@@ -54,6 +119,7 @@ pub fn add(notify: &Notify, n: u64, cx: &mut App) {
 /// Notification `n` was clicked, here or as a system notification.
 pub fn read(n: u64, cx: &mut App) {
     if cx.default_global::<Inbox>().list.read(n) {
+        tell(vec![n], Mark::Read, cx);
         changed(cx);
     }
 }
@@ -71,11 +137,15 @@ fn set_open(open: bool, cx: &mut App) {
 }
 
 fn read_all(cx: &mut App) {
+    let ids = all(cx);
+    tell(ids, Mark::Read, cx);
     cx.default_global::<Inbox>().list.read_all();
     changed(cx);
 }
 
 fn clear(cx: &mut App) {
+    let ids = all(cx);
+    tell(ids, Mark::Remove, cx);
     cx.default_global::<Inbox>().list.clear();
     changed(cx);
 }
@@ -122,21 +192,17 @@ fn entry_menu(menu: PopupMenu, n: u64, cx: &App) -> PopupMenu {
         .item(
             PopupMenuItem::new(if read { "Mark unread" } else { "Mark read" }).on_click(
                 move |_, _, cx| {
-                    match read {
-                        true => cx.default_global::<Inbox>().list.unread_again(n),
-                        false => {
-                            cx.default_global::<Inbox>().list.read(n);
-                        }
+                    if !read {
+                        return self::read(n, cx);
                     }
+                    cx.default_global::<Inbox>().list.unread_again(n);
+                    tell(vec![n], Mark::Unread, cx);
                     changed(cx);
                 },
             ),
         );
     if let Some(pull) = &e.open.pull {
-        menu = menu.link(
-            "Open on GitHub",
-            format!("https://{}/{}/pull/{}", pull.host, pull.repo, pull.number),
-        );
+        menu = menu.link(format!("Open on {}", pull.kind.name()), pull.url());
     }
     let text = match e.body.is_empty() {
         true => e.title.clone(),
@@ -146,6 +212,7 @@ fn entry_menu(menu: PopupMenu, n: u64, cx: &App) -> PopupMenu {
         .item(crate::right_click::copy("Copy text", text))
         .item(PopupMenuItem::new("Remove").on_click(move |_, _, cx| {
             cx.default_global::<Inbox>().list.remove(n);
+            tell(vec![n], Mark::Remove, cx);
             changed(cx);
         }))
 }
@@ -333,6 +400,9 @@ fn panel(pal: Palette, cx: &App) -> Div {
                 .children(empty),
         )
 }
+
+#[cfg(all(test, feature = "shot"))]
+mod window_tests;
 
 #[cfg(test)]
 mod tests {

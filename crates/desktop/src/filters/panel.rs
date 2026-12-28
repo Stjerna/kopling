@@ -240,8 +240,8 @@ fn rows(m: &Model) -> Vec<Row> {
         ),
         (
             ShowOption::UnchangedLinks,
-            "Unchanged links",
-            "Links, imports and exports where none of the names used changed",
+            "Unchanged dependencies",
+            "Imports and exports too, where none of the names used changed",
             c.unchanged_links,
             m.unchanged_links,
         ),
@@ -267,7 +267,7 @@ fn rows(m: &Model) -> Vec<Row> {
             m.findings.on,
         ),
     ];
-    // Every switch shows, with its count, even at 0.
+    // Every switch shows, even with nothing to show.
     rows.push(Row::Heading("Show", None, None));
     for (option, label, title, count, on) in show {
         rows.push(Row::Check {
@@ -506,7 +506,7 @@ pub(crate) fn checkbox(on: bool, disabled: bool, pal: Palette) -> Div {
         .when(on, |el| el.child("✓"))
 }
 
-/// A count in a pill.
+/// A count in a pill. None shows at 0, but its place stays.
 fn count(n: usize, pal: Palette) -> Div {
     div()
         .flex_none()
@@ -518,6 +518,7 @@ fn count(n: usize, pal: Palette) -> Div {
         .text_color(pal.text)
         .flex()
         .justify_center()
+        .when(n == 0, |el| el.invisible())
         .child(n.to_string())
 }
 

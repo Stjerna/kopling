@@ -210,6 +210,7 @@ mod tests {
             old_path: Some("a.rs".into()),
             new_path: Some("a.rs".into()),
             binary: false,
+            whitespace_only: false,
             additions: 1,
             deletions: 1,
             hunks: vec![Hunk {

@@ -451,3 +451,31 @@ fn search_history_finds_by_message_author_hash_and_branch() {
     assert!(page.more);
     assert!(page.refs.iter().any(|r| r.name == "feature-login"));
 }
+
+#[test]
+fn whitespace_can_be_left_out() {
+    let (dir, repo) = setup();
+    write(dir.path(), "a.txt", "one\n    two\nTHREE\n");
+    write(dir.path(), "b.txt", "  keep\n");
+    let range = DiffRange::Uncommitted;
+    let sides = resolve(&repo, &range).unwrap();
+
+    let all = kopling_git::changes_between(&repo, &range, &sides).unwrap();
+    assert!(all.files.iter().all(|f| !f.hunks.is_empty()));
+    assert!(all.files.iter().all(|f| !f.whitespace_only));
+
+    let set = kopling_git::changes_with(&repo, &range, &sides, true).unwrap();
+    let find = |p: &str| set.files.iter().find(|f| f.path() == Path::new(p)).unwrap();
+    let a = find("a.txt");
+    assert_eq!((a.additions, a.deletions), (1, 1));
+    // The line that only moved in is context, as it is now.
+    let two = &a.hunks[0].lines[1];
+    assert_eq!(
+        (two.kind, two.content.as_str()),
+        (LineKind::Context, "    two")
+    );
+    assert!(!a.whitespace_only);
+    // It has nothing else, but it stays in the list, and says why.
+    let b = find("b.txt");
+    assert!(b.whitespace_only && b.hunks.is_empty());
+}

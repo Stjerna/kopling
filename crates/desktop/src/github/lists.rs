@@ -402,6 +402,41 @@ impl Lists {
         );
     }
 
+    /// What shows until both lists are in: the field and the three cards,
+    /// in the shape they will have.
+    fn skeleton(&self, pal: Palette) -> Div {
+        let row = |name: String| {
+            crate::widgets::skeleton(&name, &[0.72, 0.4], pal)
+                .px_4()
+                .py(px(9.0))
+        };
+        let card = |k: usize, rows: usize| {
+            items::card_box(pal)
+                .child(
+                    crate::widgets::skeleton(&format!("lists-title{k}"), &[0.3], pal)
+                        .px_4()
+                        .pt_4()
+                        .pb_2(),
+                )
+                .children((0..rows).map(|i| row(format!("lists-row{k}-{i}"))))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .h(px(34.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(pal.border)
+                    .bg(pal.bg),
+            )
+            .child(card(0, 2))
+            .child(card(1, 2))
+            .child(card(2, 5))
+    }
+
     fn query_text(&self, cx: &App) -> String {
         self.query.read(cx).value().to_string()
     }
@@ -431,7 +466,7 @@ impl Render for Lists {
             .text_size(px(14.0))
             .text_color(pal.text);
         let Some(status) = status.or_else(|| gitlab.then(Default::default)) else {
-            return root.child(div().text_color(pal.muted).child("Checking GitHub…"));
+            return root.child(self.skeleton(pal));
         };
         if !status.installed && !gitlab {
             return root.child(
@@ -473,6 +508,10 @@ impl Render for Lists {
                     ),
             );
         }
+        // Both lists show together, once both are in.
+        if matches!(self.prs, Load::Loading) || matches!(self.repos, Load::Loading) {
+            return root.child(self.skeleton(pal));
+        }
         let query = self.query_text(cx);
         let waiting = self.pull_group(0, &query, pal, cx);
         let mine = self.pull_group(1, &query, pal, cx);
@@ -498,16 +537,22 @@ impl Render for Lists {
                         .flex()
                         .items_center()
                         .gap_1()
+                        // In the title's row, so the list stays in place.
+                        .children(self.prs_error.clone().map(|e| {
+                            div()
+                                .id("pr-refresh-error")
+                                .text_size(px(13.0))
+                                .text_color(pal.removed)
+                                .child("Couldn't refresh")
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(e.clone()).build(window, cx)
+                                })
+                        }))
                         .child(self.refresh_button(pal, cx))
                         .child(self.filters_button(pal, cx))
                         .into_any_element(),
                 ),
                 pal,
-            )
-            .children(
-                self.prs_error
-                    .clone()
-                    .map(|e| div().mx_4().my(px(6.0)).child(look::error(e, pal))),
             )
             .children(self.filter_panel(pal, cx))
             .child(waiting),

@@ -91,6 +91,10 @@ pub fn dialog(
     on_close: crate::widgets::OnClick,
     cx: &App,
 ) -> Option<AnyElement> {
+    // Connect or Clone, picked in it, shows in its place.
+    if crate::github::showing(cx) {
+        return None;
+    }
     let picker = model.read(cx).home.picker.clone()?;
     // Your GitHub pull requests and repos on its left.
     let (width, body) = crate::github::in_dialog(picker.into_any_element(), pal, cx);

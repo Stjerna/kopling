@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::Value;
@@ -56,12 +57,7 @@ impl PlainPanel {
             vec![cx.observe_global_in::<Changed>(window, |this, window, cx| this.read(window, cx))];
         let mut fields = HashMap::new();
         for key in keys {
-            if *key == "port"
-                || *key == "idle_minutes"
-                || *key == "lsp_timeout"
-                || *key == "notifications.review_request_minutes"
-                || Plain::is_text(key)
-            {
+            if Plain::is_number(key) || Plain::is_text(key) {
                 let placeholder = Plain::placeholder(key);
                 let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
                 subs.push(cx.subscribe_in(
@@ -165,6 +161,7 @@ impl PlainPanel {
             let _ = this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(status) => {
+                        super::apply(&status, cx);
                         this.saved.insert(key.clone());
                         this.status = Some(status);
                     }
@@ -256,6 +253,44 @@ impl PlainPanel {
             }
         };
         let reset = key.clone();
+        let missing = (s.key == "code_font")
+            .then(|| s.text())
+            .filter(|f| !f.is_empty() && !crate::code::installed(f, cx))
+            .map(|f| look::error(format!("No font called {f} on this computer"), pal));
+        // Saved, and Reset to default: a place kept, so nothing moves when
+        // one shows. Under the setting, or beside it with no hint.
+        let state = div()
+            .flex()
+            .flex_none()
+            .w(px(160.0))
+            .min_h(px(18.0))
+            .justify_end()
+            .gap(px(10.0))
+            .text_size(px(13.0))
+            .when(self.saved.contains(&s.key), |el| {
+                el.child(look::good("Saved", pal))
+            })
+            .when(s.value.is_some(), |el| {
+                let link = look::link(format!("reset:{}", s.key), "Reset to default", pal)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.save(reset.clone(), None, window, cx)
+                    }));
+                el.child(match s.default_words() {
+                    Some(d) => link.tooltip(move |window, cx| {
+                        Tooltip::new(format!("Default: {d}")).build(window, cx)
+                    }),
+                    None => link,
+                })
+            });
+        let hint = s.hint();
+        let (top, under) = if hint.is_empty() && kind == Kind::Check {
+            let row = div().flex().items_center().justify_between();
+            (row.child(top).child(state), None)
+        } else {
+            let row = div().flex().items_baseline().gap_3();
+            let row = row.child(look::hint(hint, pal).flex_1().min_w_0());
+            (top, Some(row.child(state)))
+        };
         div()
             .flex()
             .flex_col()
@@ -264,29 +299,8 @@ impl PlainPanel {
             .border_b_1()
             .border_color(pal.border)
             .child(top)
-            .child(look::hint(s.hint(), pal))
-            .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap(px(10.0))
-                    .text_size(px(13.0))
-                    .map(|el| {
-                        if s.value.is_none() {
-                            el.child(look::hint("Default", pal))
-                        } else {
-                            el.child(
-                                look::link(format!("reset:{}", s.key), "Reset to default", pal)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.save(reset.clone(), None, window, cx)
-                                    })),
-                            )
-                        }
-                    })
-                    .when(self.saved.contains(&s.key), |el| {
-                        el.child(look::good("Saved", pal))
-                    }),
-            )
+            .children(missing)
+            .children(under)
     }
 }
 

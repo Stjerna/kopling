@@ -175,6 +175,7 @@ pub fn source_range(source: &str, shown: &str, range: Range<usize>) -> Range<usi
     let mut starts: Vec<(usize, usize)> = Vec::with_capacity(source.len() + 1);
     let mut at = 0;
     let mut column = 0;
+    let tab = super::data::tab();
     for (i, c) in source.char_indices() {
         if at >= shown.len() || shown[at..].starts_with('…') && at + '…'.len_utf8() == shown.len()
         {
@@ -186,7 +187,7 @@ pub fn source_range(source: &str, shown: &str, range: Range<usize>) -> Range<usi
         starts.push((i, at));
         match c {
             '\t' => {
-                let spaces = super::data::TAB - column % super::data::TAB;
+                let spaces = tab - column % tab;
                 at += spaces;
                 column += spaces;
             }

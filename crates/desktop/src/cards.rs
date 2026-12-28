@@ -167,40 +167,9 @@ pub(crate) fn selection(out: &mut Vec<PaintQuad>, p: Place, radius: f32, pal: &P
     ));
 }
 
-/// A card's body: its background and border, and its status stripe.
-pub(crate) fn body(
-    out: &mut Vec<PaintQuad>,
-    p: Place,
-    bg: Hsla,
-    border: Hsla,
-    style: BorderStyle,
-    stripe: Option<Hsla>,
-) {
-    let r = 8.0 * p.z;
-    let Some(color) = stripe else {
-        out.push(shape(p, r, bg, 1.0, border, style));
-        return;
-    };
-    // The stripe is the card's left border, so it bends round the
-    // corners at any zoom. The other three borders go on a second quad:
-    // a quad has one border color.
-    let w = (4.0 * p.z).max(1.5);
-    let edges = |left: f32, rest: f32| Edges {
-        top: px(rest),
-        right: px(rest),
-        bottom: px(rest),
-        left: px(left),
-    };
-    out.push(quad(p.bounds(), px(r), bg, edges(w, 0.0), color, style));
-    let none = gpui_kit::transparent_black();
-    out.push(quad(
-        p.bounds(),
-        px(r),
-        none,
-        edges(0.0, 1.0),
-        border,
-        style,
-    ));
+/// A card's body: its background and border.
+pub(crate) fn body(out: &mut Vec<PaintQuad>, p: Place, bg: Hsla, border: Hsla, style: BorderStyle) {
+    out.push(shape(p, 8.0 * p.z, bg, 1.0, border, style));
 }
 
 /// The bar of added against removed lines, along the bottom.
@@ -296,7 +265,6 @@ pub fn file_card(
     } else {
         pal.card_edge()
     };
-    let stripe = fade(pal.status(&f.status), dim);
     // `.file-node.opened`: the surface, a little toward the background.
     let bg = if f.opened {
         pal.surface.blend(pal.bg.opacity(0.3))
@@ -309,7 +277,6 @@ pub fn file_card(
         fade(bg, dim),
         fade(border, dim),
         BorderStyle::Solid,
-        Some(stripe),
     );
     if !f.opened {
         change_bar(shapes, p, f.additions, f.deletions, dim, pal);
@@ -350,35 +317,44 @@ pub fn file_card(
     }
 }
 
+/// Its added and removed lines, like "+12 −3". None shows for a 0.
+pub(crate) fn line_counts(f: &FileFace, plus: &str, minus: &str, pal: &Palette) -> Div {
+    div()
+        .flex()
+        .gap(rems(0.4))
+        .when(f.additions > 0, |el| {
+            el.child(div().text_color(pal.added).child(plus.to_string()))
+        })
+        .when(f.deletions > 0, |el| {
+            el.child(div().text_color(pal.removed).child(minus.to_string()))
+        })
+}
+
+/// What happened to the file as a whole, like "Added". Nothing for one
+/// that only changed: most did.
+pub(crate) fn status(f: &FileFace, pal: &Palette) -> Option<Div> {
+    (!f.status_label.is_empty()).then(|| {
+        div()
+            .flex_none()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(pal.status(&f.status))
+            .child(f.status_label.clone())
+    })
+}
+
 /// The top row: marks, status and tag on the left; marks and stats on
 /// the right.
 fn file_top(f: &FileFace, p: &Place, marks: &Marks, fonts: &Fonts, pal: &Palette) -> Div {
     let stats = match &f.stats {
         Stats::Binary => div().child("binary"),
-        Stats::Lines { plus, minus } => {
-            let text: SharedString = format!("{plus} {minus}").into();
-            let mut lit = Vec::new();
-            if f.additions > 0 {
-                lit.push((0..plus.len(), pal.added.into()));
-            }
-            if f.deletions > 0 {
-                lit.push((plus.len() + 1..text.len(), pal.removed.into()));
-            }
-            div().child(StyledText::new(text).with_highlights(lit))
-        }
+        Stats::Lines { plus, minus } => line_counts(f, plus, minus, pal),
     };
     line(p, 8.0, 18.0, 12.0)
         .flex()
         .items_center()
         .gap(p.s(6.0))
         .children(marks.lead.iter().map(|m| pill(m, p)))
-        .child(
-            div()
-                .flex_none()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(pal.status(&f.status))
-                .child(f.status_label.clone()),
-        )
+        .children(status(f, pal))
         .child(div().flex_1())
         .children(marks.end.iter().map(|m| pill(m, p)))
         .child(
@@ -456,7 +432,6 @@ pub fn outside_card(
         fade(pal.surface.opacity(0.6), dim),
         fade(border, dim),
         BorderStyle::Dashed,
-        None,
     );
     let faded = |el: Div| el.when(dim, |el| el.opacity(0.3));
     let label = line(&p, 8.0, 16.8, 12.0)
@@ -483,17 +458,10 @@ pub fn batch_card(out: &mut Sink, b: &BatchFace, p: Place, look: Look, pal: &Pal
             y: p.y + peek * p.z,
             ..p
         };
-        body(&mut out.cards, under, bg, edge, BorderStyle::Solid, None);
+        body(&mut out.cards, under, bg, edge, BorderStyle::Solid);
     }
     let border = if look.hover { pal.accent } else { pal.border };
-    body(
-        &mut out.cards,
-        p,
-        bg,
-        fade(border, dim),
-        BorderStyle::Solid,
-        None,
-    );
+    body(&mut out.cards, p, bg, fade(border, dim), BorderStyle::Solid);
     let text: SharedString = format!("{} in {}", b.label, b.files).into();
     let faded = |el: Div| el.when(dim, |el| el.opacity(0.3));
     let label = line(&p, 8.0, 18.0, 12.0)

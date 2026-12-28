@@ -4,6 +4,53 @@ Each release lists what was added, changed or removed. The release
 script copies the section for the tag into the release notes, and
 stops if there is none.
 
+## v0.59.0
+
+### Added
+
+- **Settings › Code**: how code shows.
+  - **Font** and **Size**. The size counts in a file's diff; cards on the
+    canvas grow with the zoom.
+  - **Tab width**, from 1 to 16 columns.
+  - **Ignore whitespace** leaves out changes that are only spaces or
+    tabs. A file with no other change says **Only whitespace changed**.
+- **Settings › Standard view › Fold big files over**: how many changed
+  lines a file can have before it starts folded. 0 folds none.
+- **Settings › Canvas**, with **Direction** and **Zoom to the picked
+  card**, which was under General.
+- A notification when someone approves your pull request or merge
+  request, or asks for changes. Turn it off in **Settings ›
+  Notifications › Someone reviewed your change**.
+- Notifications under the bell stay after a restart, with what you read.
+- What came while kopling was off is under the bell at the next start,
+  with one system notification for all of it.
+
+### Changed
+
+- **Open on GitHub** in a notification's right-click menu opens GitLab
+  merge requests on GitLab.
+- Changing the canvas's **Direction** turns every open tab at once.
+- Cards on the canvas have no colored left edge. A new, deleted or
+  renamed file says so in a word; one that only changed says nothing.
+  Comments, picked rows and warnings have no colored edge either.
+- One dialog shows at a time. Connecting to GitHub or GitLab, or cloning,
+  takes the place of Settings, the setup or **Open a repo**, and goes back
+  to it.
+- Settings say less: a hint only where the name isn't enough, and the
+  default when you hover **Reset to default**.
+- In the Comments panel, a click anywhere on a comment goes to its line.
+- Your pull requests and repos show together, once both have loaded.
+  They stay while they load again, or while you change the filters.
+- **Unchanged links** in the filters is now **Unchanged dependencies**.
+- Counts of 0 don't show. The number of files and changed lines isn't in
+  the top bar in the Standard view: it is over the file tree.
+- Buttons keep their width when their words change.
+
+### Fixed
+
+- **Connect to GitHub…** in Settings opened behind Settings from the
+  start page.
+
 ## v0.58.0
 
 ### Changed

@@ -1,20 +1,23 @@
-//! Settings › Standard view: the order of the page's files.
+//! Settings › Standard view: the order of the page's files, and which
+//! start folded.
 
 use gpui_kit::*;
 
 use super::logic::Order;
 use crate::settings::Slot;
-use crate::settings::look;
+use crate::settings::{data, look, plain};
 use crate::theme::Palette;
 use crate::widgets::toggles_noted;
 
-pub fn view(slot: &Slot, _: &mut Window, cx: &mut App) -> AnyView {
+pub fn view(slot: &Slot, window: &mut Window, cx: &mut App) -> AnyView {
     let slot = slot.clone();
-    cx.new(|_| StandardSettings { slot }).into()
+    let plain = plain::view(&slot, data::STANDARD, window, cx);
+    cx.new(|_| StandardSettings { slot, plain }).into()
 }
 
 pub struct StandardSettings {
     slot: Slot,
+    plain: AnyView,
 }
 
 impl Render for StandardSettings {
@@ -27,9 +30,11 @@ impl Render for StandardSettings {
         };
         let server = self.slot.server.clone();
         let me = cx.entity().downgrade();
-        div()
+        let order = div()
             .flex()
             .flex_col()
+            .flex_none()
+            .items_start()
             .gap_3()
             .p_4()
             .child(look::heading("File order"))
@@ -43,14 +48,15 @@ impl Render for StandardSettings {
                 on,
                 pal,
                 move |i, _, cx| {
-                    let order = if i == 0 { Order::Folders } else { Order::Reading };
+                    let order = if i == 0 {
+                        Order::Folders
+                    } else {
+                        Order::Reading
+                    };
                     super::set_file_order(&server, order, cx);
                     let _ = me.update(cx, |_, cx| cx.notify());
                 },
-            ))
-            .child(look::hint(
-                "Folders: the files go folder by folder, as the tree lists them. Reading order: the file where the change starts comes first, then the files it uses.",
-                pal,
-            ))
+            ));
+        look::with_plain(order, self.plain.clone())
     }
 }

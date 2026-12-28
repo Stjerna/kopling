@@ -202,8 +202,7 @@ impl PromptPanel {
             div()
                 .px(px(10.0))
                 .py_2()
-                .border_l(px(3.0))
-                .border_color(pal.modified)
+                .rounded(px(6.0))
                 .bg(pal.surface_2)
                 .text_size(px(13.0))
                 .child(text)
@@ -253,7 +252,10 @@ impl PromptPanel {
                     let on = !b.busy && changed;
                     look::button(
                         format!("prompt-save:{id}"),
-                        if b.busy { "Saving…" } else { "Save" },
+                        crate::widgets::steady(
+                            if b.busy { "Saving…" } else { "Save" },
+                            &["Saving…", "Save"],
+                        ),
                         Look::Primary,
                         on,
                         pal,

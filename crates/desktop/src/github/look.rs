@@ -26,7 +26,7 @@ pub fn actions() -> Div {
 /// greys it out: add the click only `.when(on, …)`.
 pub fn button(
     name: impl Into<SharedString>,
-    label: impl Into<SharedString>,
+    label: impl IntoElement,
     primary: bool,
     on: bool,
     pal: Palette,
@@ -38,7 +38,7 @@ pub fn button(
 /// A small button, as `.button-small`.
 pub fn small_button(
     name: impl Into<SharedString>,
-    label: impl Into<SharedString>,
+    label: impl IntoElement,
     pal: Palette,
 ) -> Stateful<Div> {
     look::button(name, label, Look::Small, true, pal)

@@ -43,7 +43,7 @@ impl DiffPanel {
         let (bounds, offset) = (base.bounds(), base.offset());
         let y = (at.y - bounds.top() - offset.y).as_f32();
         let lines = self.lines();
-        let line = select::row_at(y, ROW, self.above(), lines.len());
+        let line = select::row_at(y, row_height(), self.above(), lines.len());
         let row = match side {
             None => lines.row(line),
             Some(side) => match lines.row_on(line, side) {
@@ -76,7 +76,7 @@ impl DiffPanel {
                 };
                 window
                     .text_system()
-                    .shape_line(code.text.clone().into(), px(CODE_SIZE), &[run], None)
+                    .shape_line(code.text.clone().into(), px(code_size()), &[run], None)
                     .closest_index_for_x(x)
             }
             _ => 0,
@@ -188,15 +188,15 @@ impl DiffPanel {
                     }
                     let bounds = p.scroll.0.borrow().base_handle.bounds();
                     let y = p.picked.mouse.y;
-                    let by = if y < bounds.top() + px(ROW) {
-                        (y - bounds.top() - px(ROW)).as_f32()
-                    } else if y > bounds.bottom() - px(ROW) {
-                        (y - bounds.bottom() + px(ROW)).as_f32()
+                    let by = if y < bounds.top() + px(row_height()) {
+                        (y - bounds.top() - px(row_height())).as_f32()
+                    } else if y > bounds.bottom() - px(row_height()) {
+                        (y - bounds.bottom() + px(row_height())).as_f32()
                     } else {
                         0.0
                     };
                     if by != 0.0 {
-                        p.scroll_by(0.0, by.clamp(-ROW * 2.0, ROW * 2.0), cx);
+                        p.scroll_by(0.0, by.clamp(-row_height() * 2.0, row_height() * 2.0), cx);
                         p.drag_to(p.picked.mouse, window, cx);
                     }
                     true

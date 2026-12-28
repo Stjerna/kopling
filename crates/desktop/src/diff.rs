@@ -42,6 +42,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::api;
+pub(crate) use crate::code::{row_height, size as code_size};
 use crate::comments::rows as comments_rows;
 use crate::graph::{DiffRange, Edge, Graph};
 use crate::keys::{
@@ -57,9 +58,6 @@ use links::{Broken, Definition, Definitions, Jump, file_name};
 use outside::{Excerpts, Outside};
 use sections::Sections;
 
-/// How tall each row is: 13 px code at a line height of 1.6.
-pub(crate) const ROW: f32 = 21.0;
-const CODE_SIZE: f32 = 13.0;
 /// How far J, K and the arrows scroll, in pixels.
 const STEP: f32 = 60.0;
 /// Room for the `+` or `−` between the line numbers and the code.
@@ -223,7 +221,7 @@ impl Frame {
     pub fn item(&self, ix: usize, left: Pixels, width: Pixels, first: usize) -> AnyElement {
         match &self.note {
             Some(note) if ix == self.above => div()
-                .h(px(ROW))
+                .h(px(row_height()))
                 .ml(left)
                 .w(width)
                 .px_4()
@@ -275,6 +273,9 @@ pub struct DiffPanel {
     lines: std::cell::RefCell<Option<LinesOf>>,
     /// A digit's width in the code font, as last drawn.
     digit_w: Pixels,
+    /// How tall the rows were when it last drew: the code size in
+    /// Settings changes it.
+    row_h: f32,
     links: Links,
     sections: Rc<Sections>,
     /// How many characters fit on a section's row, the last it drew.
@@ -376,7 +377,8 @@ impl DiffPanel {
             blame: Default::default(),
             body: Body::note(""),
             lines: Default::default(),
-            digit_w: px(CODE_SIZE * 0.6),
+            digit_w: px(code_size() * 0.6),
+            row_h: row_height(),
             links: Links::default(),
             sections: Rc::default(),
             columns: 60,
@@ -869,8 +871,8 @@ impl DiffPanel {
             ..window.text_style().font()
         };
         let text = window.text_system();
-        text.ch_advance(text.resolve_font(&font), px(CODE_SIZE))
-            .unwrap_or(px(CODE_SIZE * 0.6))
+        text.ch_advance(text.resolve_font(&font), px(code_size()))
+            .unwrap_or(px(code_size() * 0.6))
     }
 }
 
@@ -887,6 +889,7 @@ impl Render for DiffPanel {
             self.glide.stop();
             return root;
         };
+        scrolling::keep_row(&self.scroll, &mut self.row_h);
         self.glide.frame(&self.scroll, window);
         let mono = cx.theme().mono_font_family.clone();
         let digit = self.digit(window, cx);

@@ -50,6 +50,24 @@ pub struct Settings {
     /// Picking a card glides and zooms the view to it. On unless false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_zoom: Option<bool>,
+    /// The font code shows in, by its family name. The desktop app's own
+    /// without it, or when it isn't installed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_font: Option<String>,
+    /// The size of code in a file's diff, in pixels. 13 unless set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_size: Option<u32>,
+    /// How many columns a tab takes, at most. 8 unless set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_width: Option<u32>,
+    /// The Standard view folds a file with more changed lines than this.
+    /// 400 unless set; 0 folds none for its size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fold_lines: Option<u32>,
+    /// The canvas and the Standard view leave out changes that are only
+    /// whitespace, as `git diff -w` does. Off unless true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ignore_whitespace: Option<bool>,
     /// How the page looks, as the viewer last left it.
     #[serde(default, skip_serializing_if = "view::View::is_empty")]
     pub view: view::View,
@@ -63,7 +81,8 @@ pub struct Settings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ready_opens_tab: Option<bool>,
     /// Which system notifications the server sends. Left out, only
-    /// review requests: see `notify::Kind::on_by_default`. The Settings
+    /// reviews and changes that are ready: see
+    /// `notify::Kind::on_by_default`. The Settings
     /// dialog sets each, as `notifications.reply` and so on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notifications: Option<Notifications>,
@@ -110,7 +129,10 @@ pub struct EachNotification {
     pub summary: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_request: Option<bool>,
-    /// How often to ask GitHub for review requests. 5 unless set.
+    /// Someone approved your pull request, or asked for changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed: Option<bool>,
+    /// How often to ask GitHub and GitLab about both. 5 unless set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_request_minutes: Option<u64>,
 }
@@ -163,6 +185,14 @@ fn one_of(value: Value, known: &[&str]) -> Result<Value> {
     match value.as_str() {
         Some(id) if known.contains(&id) => Ok(value),
         _ => bail!("one of {}", known.join(", ")),
+    }
+}
+
+/// A whole number from `least` to `most`.
+fn between(value: Value, least: u64, most: u64) -> Result<Value> {
+    match value.as_u64() {
+        Some(n) if (least..=most).contains(&n) => Ok(value),
+        _ => bail!("a whole number from {least} to {most}"),
     }
 }
 
@@ -363,6 +393,40 @@ pub const PLAIN: &[Plain] = &[
         restart: false,
         tidy: Ok,
     },
+    // How code shows. The app has the same defaults and limits.
+    Plain {
+        key: "code_font",
+        default: || Value::Null,
+        restart: false,
+        tidy: |value| match value.as_str().map(str::trim) {
+            Some(name) if !name.is_empty() => Ok(Value::from(name)),
+            _ => bail!("a font's name, like Fira Code"),
+        },
+    },
+    Plain {
+        key: "code_size",
+        default: || Value::from(13),
+        restart: false,
+        tidy: |value| between(value, 10, 24),
+    },
+    Plain {
+        key: "tab_width",
+        default: || Value::from(8),
+        restart: false,
+        tidy: |value| between(value, 1, 16),
+    },
+    Plain {
+        key: "ignore_whitespace",
+        default: || Value::from(false),
+        restart: false,
+        tidy: Ok,
+    },
+    Plain {
+        key: "fold_lines",
+        default: || Value::from(400),
+        restart: false,
+        tidy: Ok,
+    },
     Plain {
         key: "lsp",
         default: || Value::from(true),
@@ -400,15 +464,22 @@ pub const PLAIN: &[Plain] = &[
         restart: false,
         tidy: Ok,
     },
-    // Only builds with GitHub ask GitHub for them.
-    #[cfg(feature = "github")]
+    // Only builds with a code host ask it for them.
+    #[cfg(any(feature = "github", feature = "gitlab"))]
     Plain {
         key: "notifications.review_request",
         default: || Value::from(true),
         restart: false,
         tidy: Ok,
     },
-    #[cfg(feature = "github")]
+    #[cfg(any(feature = "github", feature = "gitlab"))]
+    Plain {
+        key: "notifications.reviewed",
+        default: || Value::from(true),
+        restart: false,
+        tidy: Ok,
+    },
+    #[cfg(any(feature = "github", feature = "gitlab"))]
     Plain {
         key: "notifications.review_request_minutes",
         default: || Value::from(crate::notify::REVIEW_MINUTES),

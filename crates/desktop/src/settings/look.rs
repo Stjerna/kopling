@@ -29,7 +29,7 @@ pub enum Look {
 /// only `.when(on, …)`.
 pub fn button(
     name: impl Into<SharedString>,
-    label: impl Into<SharedString>,
+    label: impl IntoElement,
     look: Look,
     on: bool,
     pal: Palette,
@@ -59,7 +59,7 @@ pub fn button(
                     _ => el.border_color(pal.accent),
                 })
             })
-            .child(label.into()),
+            .child(label),
         name,
     )
 }
@@ -144,6 +144,16 @@ pub fn problems(lines: &[String], pal: Palette) -> Option<Div> {
             .text_color(pal.removed)
             .children(lines.iter().map(|l| div().child(format!("• {l}"))))
     })
+}
+
+/// A section with parts of its own, `top`, over its plain settings.
+pub fn with_plain(top: Div, plain: AnyView) -> Div {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(top)
+        .child(div().flex_1().min_h_0().child(plain))
 }
 
 /// A heading inside a section, as `.theme-panel h3`.

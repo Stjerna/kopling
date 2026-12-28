@@ -241,7 +241,10 @@ impl SummaryPanel {
                 .child(
                     small_button(
                         "talk-send",
-                        if t.sending { "Sending…" } else { "Ask agent" },
+                        crate::widgets::steady(
+                            if t.sending { "Sending…" } else { "Ask agent" },
+                            &["Sending…", "Ask agent"],
+                        ),
                         pal,
                     )
                     .when(held.is_some() || t.sending, |el| el.opacity(0.5))

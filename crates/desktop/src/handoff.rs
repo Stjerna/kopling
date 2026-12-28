@@ -14,6 +14,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::api;
+use crate::hosts::HostKind;
+use crate::inbox::Saved;
 use crate::notifications::Notify;
 use crate::server::Server;
 
@@ -45,11 +47,22 @@ pub struct Open {
 pub struct Pull {
     /// Its code host.
     #[serde(default)]
-    pub kind: crate::hosts::HostKind,
+    pub kind: HostKind,
     pub host: String,
     /// Like `owner/repo`.
     pub repo: String,
     pub number: u64,
+}
+
+impl Pull {
+    /// Its page on the code host.
+    pub fn url(&self) -> String {
+        let page = match self.kind {
+            HostKind::GitHub => "pull",
+            HostKind::GitLab => "-/merge_requests",
+        };
+        format!("https://{}/{}/{page}/{}", self.host, self.repo, self.number)
+    }
 }
 
 impl Open {
@@ -71,6 +84,10 @@ pub enum Asked {
     Open(Open),
     /// A notification to show.
     Notify(Notify),
+    /// Every notification the server kept, for the bell.
+    Bell(Vec<Saved>),
+    /// A system notification the server showed was clicked: it is read.
+    Read(u64),
     /// The server it found went away, and none answers now. The window
     /// says so until one is found again.
     Stopped,
@@ -81,11 +98,19 @@ pub enum Asked {
 enum Heard {
     Open(Open),
     Notify(Notify),
+    Bell(Vec<Saved>),
+    Read(u64),
     /// The server stops. It may come back, so listen again.
     Gone,
     /// A newer app listens now. Stop listening, or the two take turns.
     Replaced,
     Other,
+}
+
+/// The notification a `read` event names.
+#[derive(Deserialize)]
+struct ReadOne {
+    id: u64,
 }
 
 fn heard(event: &str, data: &str) -> Heard {
@@ -96,6 +121,14 @@ fn heard(event: &str, data: &str) -> Heard {
         },
         ("notify", data) => match serde_json::from_str(data) {
             Ok(notify) => Heard::Notify(notify),
+            Err(_) => Heard::Other,
+        },
+        ("notifications", data) => match serde_json::from_str(data) {
+            Ok(list) => Heard::Bell(list),
+            Err(_) => Heard::Other,
+        },
+        ("read", data) => match serde_json::from_str::<ReadOne>(data) {
+            Ok(one) => Heard::Read(one.id),
             Err(_) => Heard::Other,
         },
         ("bye", "replaced") => Heard::Replaced,
@@ -151,6 +184,8 @@ fn listen_once(server: &Server, tx: &Sender<Asked>) -> Ended {
         let asked = match heard(event, data) {
             Heard::Open(open) => Asked::Open(open),
             Heard::Notify(notify) => Asked::Notify(notify),
+            Heard::Bell(list) => Asked::Bell(list),
+            Heard::Read(id) => Asked::Read(id),
             Heard::Replaced => {
                 ended = Ended::Stop;
                 return false;
@@ -196,6 +231,7 @@ pub fn hand_over(server: &Server, repos: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notifications::Place;
 
     #[test]
     fn events_mean_open_gone_or_replaced() {
@@ -243,10 +279,35 @@ mod tests {
                 title: "t".into(),
                 body: "b".into(),
                 repo: Some("/a".into()),
-                repos: Vec::new(),
-                pull: None,
+                ..Default::default()
             })
         );
+        let late = r#"{"id":7,"time":1000,"place":"bell","title":"t","body":"b","repo":null}"#;
+        assert_eq!(
+            heard("notify", late),
+            Heard::Notify(Notify {
+                id: Some(7),
+                time: Some(1000),
+                place: Place::Bell,
+                title: "t".into(),
+                body: "b".into(),
+                ..Default::default()
+            })
+        );
+        let list = r#"[{"id":7,"title":"t","body":"b","time":1000,"read":true,"repos":["/a"]}]"#;
+        assert_eq!(
+            heard("notifications", list),
+            Heard::Bell(vec![Saved {
+                id: 7,
+                title: "t".into(),
+                body: "b".into(),
+                time: 1000,
+                read: true,
+                repos: vec!["/a".into()],
+                pull: None,
+            }])
+        );
+        assert_eq!(heard("read", r#"{"id":7}"#), Heard::Read(7));
         let pull = r#"{"repo":"/a","repos":["/a"],"pick":false,
             "pull":{"host":"github.com","repo":"me/app","number":42}}"#;
         let Heard::Open(pull) = heard("open", pull) else {

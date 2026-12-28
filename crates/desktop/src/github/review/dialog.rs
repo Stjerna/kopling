@@ -187,8 +187,6 @@ impl ReviewDialog {
                 .py(px(8.0))
                 .rounded(px(6.0))
                 .bg(pal.surface_2)
-                .border_l(px(3.0))
-                .border_color(pal.modified)
                 .child(text)
         });
         let buttons = logic::buttons(t.host, info, empty, self.sending);
@@ -213,15 +211,26 @@ impl ReviewDialog {
                 let primary = b.verdict == ReviewVerdict::Approve;
                 let title: SharedString = b.title.clone().into();
                 let verdict = b.verdict;
-                look::button(name, b.label, primary, b.on, pal)
-                    .when(primary && b.on, crate::settings::look::with_enter_key)
-                    .when(verdict == ReviewVerdict::RequestChanges && b.on, |el| {
-                        el.text_color(pal.modified)
-                    })
-                    .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
-                    .when(b.on, |el| {
-                        el.on_click(cx.listener(move |this, _, _, cx| this.send(verdict, cx)))
-                    })
+                let others: &[&str] = match b.verdict {
+                    ReviewVerdict::Comment => &["Comment", "Commenting…"],
+                    ReviewVerdict::RequestChanges => &["Request changes"],
+                    ReviewVerdict::Approve => &["Approve", "Approving…"],
+                };
+                look::button(
+                    name,
+                    crate::widgets::steady(b.label, others),
+                    primary,
+                    b.on,
+                    pal,
+                )
+                .when(primary, crate::settings::look::with_enter_key)
+                .when(verdict == ReviewVerdict::RequestChanges && b.on, |el| {
+                    el.text_color(pal.modified)
+                })
+                .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+                .when(b.on, |el| {
+                    el.on_click(cx.listener(move |this, _, _, cx| this.send(verdict, cx)))
+                })
             }));
         look::form()
             .capture_action(cx.listener(move |this, e: &Enter, _, cx| {

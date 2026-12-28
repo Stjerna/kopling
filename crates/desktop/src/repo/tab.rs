@@ -202,7 +202,7 @@ impl Tab {
             sides.push(Side {
                 name: "filters",
                 view: self.filters.clone().into(),
-                start: 248.0,
+                start: 272.0,
                 left: false,
             });
         }

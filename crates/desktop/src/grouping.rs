@@ -117,7 +117,7 @@ pub fn button(model: &Entity<Model>, pal: Palette, cx: &App) -> Option<Div> {
         .unwrap_or(0);
     let model = model.clone();
     let notes = [
-        ("No boxes: cards sit along their links", "group-by"),
+        ("No boxes: cards sit along their dependencies", "group-by"),
         ("A box per folder", "group-by"),
         (
             "Cards show their changes, and lines run from the code that uses a name to where it is defined",

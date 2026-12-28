@@ -126,7 +126,7 @@ pub struct Model {
     pub findings: crate::findings::State,
     pub steps: crate::steps::State,
     pub reading: crate::reading::State,
-    /// **Show › Unchanged links**: lines and Imports / Exports where none
+    /// **Show › Unchanged dependencies**: lines and Imports / Exports where none
     /// of the names used changed. Off by default.
     pub unchanged_links: bool,
     /// **Names on lines**: which lines show their names.
@@ -241,6 +241,7 @@ impl Model {
             standard: crate::standard::State::new(cx),
         };
         this.reload(cx);
+        this.follow_settings(cx);
         this.remember_canvas(cx);
         // Its pull requests leave the server's list with it.
         let id = cx.entity_id();
@@ -249,6 +250,36 @@ impl Model {
         })
         .detach();
         this
+    }
+
+    /// Follows Settings while the tab is open: loads the changes again
+    /// when tabs or whitespace show another way, and lays the canvas out
+    /// again when its direction turned.
+    fn follow_settings(&self, cx: &mut Context<Self>) {
+        let how = |cx: &App| {
+            let code = crate::code::of(cx);
+            (code.tab, code.ignore_whitespace)
+        };
+        let mut was = how(cx);
+        cx.observe_global::<crate::code::Code>(move |m, cx| {
+            let now = how(cx);
+            if now != was {
+                was = now;
+                // The same change: the view stays where it is.
+                m.git.quiet = true;
+                m.reload(cx);
+            }
+        })
+        .detach();
+        cx.observe_global::<crate::saved_view::Saved>(|m, cx| {
+            let direction = crate::saved_view::direction(cx);
+            if direction != m.direction {
+                m.direction = direction;
+                m.lay_out(cx);
+                cx.notify();
+            }
+        })
+        .detach();
     }
 
     /// Puts this canvas's repos on top of the start page's Recent list.

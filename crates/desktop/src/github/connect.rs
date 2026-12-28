@@ -457,7 +457,10 @@ impl ConnectDialog {
                                 .child(
                                     look::small_button(
                                         "github-copy",
-                                        if copied { "Copied" } else { "Copy" },
+                                        crate::widgets::steady(
+                                            if copied { "Copied" } else { "Copy" },
+                                            &["Copied", "Copy"],
+                                        ),
                                         pal,
                                     )
                                     .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),

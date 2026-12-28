@@ -228,8 +228,20 @@ pub fn build_sides(
     sides: &Sides,
     lsp: Option<&mut kopling_lsp::Pool>,
 ) -> Result<Graph> {
+    build_with(repo, range, sides, lsp, false)
+}
+
+/// Like [`build_sides`]. `ignore_whitespace` leaves out changes that are
+/// only whitespace: see [`kopling_git::changes_with`].
+pub fn build_with(
+    repo: &Repository,
+    range: &DiffRange,
+    sides: &Sides,
+    lsp: Option<&mut kopling_lsp::Pool>,
+    ignore_whitespace: bool,
+) -> Result<Graph> {
     let sides = *sides;
-    let set = kopling_git::changes_between(repo, range, &sides)?;
+    let set = kopling_git::changes_with(repo, range, &sides, ignore_whitespace)?;
 
     let mut files = Vec::with_capacity(set.files.len());
     let mut parsed = Vec::with_capacity(set.files.len());

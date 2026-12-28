@@ -20,7 +20,7 @@ use gpui_kit::*;
 
 use super::links::{Definition, Jump, Side, file_name};
 use super::uses::{self, Change, Place};
-use super::{DiffPanel, ROW};
+use super::{DiffPanel, row_height};
 use crate::api;
 use crate::keys::{Close, PanDown, PanUp, ScrollDown, ScrollUp};
 use crate::theme::Palette;
@@ -388,7 +388,7 @@ impl DiffPanel {
             .id("uses-rows")
             .flex()
             .flex_col()
-            .max_h(px(ROW * 1.5 * MAX_ROWS as f32))
+            .max_h(px(row_height() * 1.5 * MAX_ROWS as f32))
             .overflow_y_scroll()
             .track_scroll(&menu.scroll);
         let first_outside = menu.places.iter().position(|p| !p.in_diff());
@@ -469,7 +469,7 @@ impl DiffPanel {
         Some(
             deferred(
                 anchored()
-                    .position(menu.at + point(px(0.0), px(ROW * 0.75)))
+                    .position(menu.at + point(px(0.0), px(row_height() * 0.75)))
                     .snap_to_window_with_margin(px(12.0))
                     .child(body.on_mouse_down_out(move |_, _, cx| {
                         let _ = panel.update(cx, |p, cx| p.close_uses(cx));
@@ -532,7 +532,7 @@ fn use_row(
             .id(("use-row", i))
             .mx_1()
             .px_2()
-            .h(px(ROW * 1.5))
+            .h(px(row_height() * 1.5))
             .flex()
             .items_center()
             .gap_2()

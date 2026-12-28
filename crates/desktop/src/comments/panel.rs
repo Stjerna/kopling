@@ -92,56 +92,20 @@ impl CommentsPanel {
                     .child(file_name(&root.path).to_string()),
             )
             .child(div().text_color(pal.muted).child(format!(":{}", root.line)));
-        let file = match &t.canvas_path {
-            // On the whole change: it lives under the summary.
-            _ if root.scope == Scope::Change => {
-                let model = self.model.clone();
-                spot(
-                    div()
-                        .id(("comment-thread", i))
-                        .flex()
-                        .px_1()
-                        .mx(px(-4.0))
-                        .rounded(px(4.0))
-                        .cursor_pointer()
-                        .hover(|el| el.bg(pal.surface_2))
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(pal.accent)
-                        .child("The whole change")
-                        .on_click(move |_, _, cx| {
-                            model.update(cx, |m, cx| {
-                                if !m.summary.open {
-                                    m.toggle_summary(cx);
-                                }
-                            })
-                        }),
-                    format!("thread:{i}"),
-                )
-                .into_any_element()
-            }
-            Some(path) => {
-                let (path, line, side) = (path.clone(), root.line, root.side);
-                let current = selected == Some(path.as_str());
-                spot(
-                    div()
-                        .id(("comment-thread", i))
-                        .flex()
-                        .px_1()
-                        .mx(px(-4.0))
-                        .rounded(px(4.0))
-                        .cursor_pointer()
-                        .when(current, |el| el.bg(pal.accent.opacity(0.14)))
-                        .hover(|el| el.bg(pal.surface_2))
-                        .child(where_.text_color(pal.accent))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open(path.clone(), line, side, cx)
-                        })),
-                    format!("thread:{i}"),
-                )
-                .into_any_element()
-            }
-            None => div().opacity(0.6).child(where_).into_any_element(),
+        // What a click on it does: the whole change's comments live under
+        // the summary; one whose line is gone from the diff goes nowhere.
+        let whole = root.scope == Scope::Change;
+        let target = t.canvas_path.clone().filter(|_| !whole);
+        let current = target.is_some() && selected == target.as_deref();
+        let opens = whole || target.is_some();
+        let (line, side) = (root.line, root.side);
+        let file = if whole {
+            div()
+                .text_size(px(13.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("The whole change")
+        } else {
+            where_.when(!opens, |el| el.opacity(0.6))
         };
         let mut meta = vec![if root.author.is_empty() {
             "someone".to_string()
@@ -178,7 +142,11 @@ impl CommentsPanel {
                     .cursor_pointer()
                     .hover(|el| el.underline())
                     .child(format!("{label} ↗"))
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        cx.open_url(&url);
+                    }),
                 format!("thread-place:{i}"),
             )
             .into_any_element()
@@ -192,10 +160,29 @@ impl CommentsPanel {
         )
         .order(text::select::order(text::select::Place::Comments, i as u64));
         let menu = self.thread_menu(t, cx);
-        div()
+        let row = div()
             .id(("comment-item", i))
             .px_3()
             .py_2()
+            .when(current, |el| el.bg(pal.accent.opacity(0.14)))
+            .when(opens, |el| {
+                el.cursor_pointer()
+                    .hover(|el| el.bg(pal.surface_2))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        // The end of a drag that selected text.
+                        if text::select::dragged(window, cx) {
+                            return;
+                        }
+                        match &target {
+                            Some(path) => this.open(path.clone(), line, side, cx),
+                            None => this.model.update(cx, |m, cx| {
+                                if !m.summary.open {
+                                    m.toggle_summary(cx);
+                                }
+                            }),
+                        }
+                    }))
+            })
             .when(i > 0, |el| el.border_t_1().border_color(pal.border))
             .when(thread.resolved, |el| el.opacity(0.7))
             .child(file)
@@ -210,8 +197,8 @@ impl CommentsPanel {
                     .children(meta)
                     .children(place),
             )
-            .context_menu(menu)
-            .into_any_element()
+            .context_menu(menu);
+        spot(div().child(row), format!("thread:{i}")).into_any_element()
     }
 
     /// The right-click menu of a thread: go to its line, open it in the

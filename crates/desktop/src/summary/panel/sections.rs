@@ -167,6 +167,7 @@ impl SummaryPanel {
         } else {
             writing::label(compact, again)
         };
+        let label = crate::widgets::steady(label, &[writing::label(compact, again)]);
         let note = held.unwrap_or_else(|| writing::title(to.as_deref()));
         let model = self.model.clone();
         let asked = repo.to_string();

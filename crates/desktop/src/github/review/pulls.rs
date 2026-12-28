@@ -274,11 +274,7 @@ impl PullsTab {
                 .py(px(6.0))
                 .border_b_1()
                 .border_color(pal.border)
-                .when(current, |el| {
-                    el.bg(pal.accent.opacity(0.14))
-                        .border_l(px(3.0))
-                        .border_color(pal.accent)
-                })
+                .when(current, |el| el.bg(pal.accent.opacity(0.14)))
                 .cursor(if busy {
                     CursorStyle::OperationNotAllowed
                 } else {

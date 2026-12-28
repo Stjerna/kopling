@@ -387,7 +387,7 @@ fn read_at(win: &mut Window, path: &str, below: usize) {
     let b = block(win, path);
     win.act(|cx| {
         page.update(cx, |p, cx| {
-            let y = -px((p.layout.starts[b] + below) as f32 * ROW);
+            let y = -px((p.layout.starts[b] + below) as f32 * row_height());
             p.scroll
                 .0
                 .borrow()
@@ -714,7 +714,9 @@ fn a_selection_stays_in_its_half() {
             Side::New => list.right() - px(4.0),
         };
         // Its header is the first line.
-        let y = |line: usize| list.top() + px((start + line) as f32 * ROW + ROW / 2.0);
+        let y = |line: usize| {
+            list.top() + px((start + line) as f32 * row_height() + row_height() / 2.0)
+        };
         let left = match side {
             Side::Old => list.left() + px(80.0),
             Side::New => list.left() + half + px(80.0),
@@ -978,4 +980,49 @@ fn a_file_counts_its_open_comments() {
     let counted = win.read(|cx| page.read(cx).threads.clone());
     assert_eq!(counted, HashMap::from([("src/main.rs".to_string(), 2)]));
     win.shot("standard-threads");
+}
+
+#[test]
+fn settings_change_the_open_page() {
+    let server = TestServer::with(Setup::seen());
+    let dir = repo(
+        &[("a.rs", "fn a() {}\nfn b() {}\n"), ("b.rs", "fn c() {}\n")],
+        &[
+            ("a.rs", "fn a() {}\n  fn b() {}\n"),
+            ("b.rs", "fn d() {}\n"),
+        ],
+    );
+    let mut win = Window::open(&server.server, dir.path());
+    let model = win.model();
+    win.act(|cx| model.update(cx, |m, cx| m.set_standard(true, cx)));
+    let page = win.page();
+    let b = block(&mut win, "b.rs");
+    let set = |win: &mut Window, key: &str, value: serde_json::Value| {
+        let status = crate::api::settings::set(&server.server, key, Some(value)).unwrap();
+        win.act(|cx| crate::settings::apply(&status, cx));
+    };
+
+    set(&mut win, "fold_lines", 1.into());
+    win.until("two changed lines fold", |w| {
+        w.read(|cx| {
+            let p = page.read(cx);
+            p.held(&p.blocks[b], cx)
+        })
+    });
+    set(&mut win, "fold_lines", 0.into());
+    win.until("0 folds none", |w| {
+        w.read(|cx| {
+            let p = page.read(cx);
+            !p.held(&p.blocks[b], cx)
+        })
+    });
+
+    set(&mut win, "ignore_whitespace", true.into());
+    win.until("only the other file has lines", |w| {
+        w.read(|cx| {
+            let m = model.read(cx);
+            m.file("a.rs").and_then(|f| f.note()) == Some("Only whitespace changed")
+                && m.file("b.rs").is_some_and(|f| f.additions == 1)
+        })
+    });
 }

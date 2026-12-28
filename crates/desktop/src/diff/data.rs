@@ -7,14 +7,25 @@
 //! answers into it.
 
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::Deserialize;
 
 pub use crate::graph::{FileNode, Hunk, HunkKind, Line, LineKind, Span};
 
-/// A tab reaches to the next column that divides by this, as in a
-/// browser.
-pub(crate) const TAB: usize = 8;
+/// A tab reaches to the next column that divides by this. **Tab width**
+/// in Settings sets it.
+static TAB: AtomicUsize = AtomicUsize::new(8);
+
+pub fn tab() -> usize {
+    TAB.load(Ordering::Relaxed)
+}
+
+/// Lines worked out from now on have tabs of `columns`.
+pub fn set_tab(columns: usize) {
+    TAB.store(columns.max(1), Ordering::Relaxed);
+}
+
 /// A line shows this many characters. The rest is cut: a minified file's
 /// one line can be megabytes, and laying that out would freeze the panel.
 const MAX_CHARS: usize = 2000;
@@ -257,6 +268,11 @@ pub fn shown_text(content: &str) -> std::borrow::Cow<'_, str> {
 ///   draw as boxes, or break the row in two.
 /// - A very long line is cut, and ends in `…`.
 pub fn shown(content: &str, spans: &[Span]) -> (String, Vec<(Range<usize>, Syntax)>) {
+    shown_with(content, spans, tab())
+}
+
+/// [`shown`], with tabs of `tab` columns.
+fn shown_with(content: &str, spans: &[Span], tab: usize) -> (String, Vec<(Range<usize>, Syntax)>) {
     let mut text = String::with_capacity(content.len());
     // The byte in `text` where each UTF-16 unit of `content` starts.
     let mut at: Vec<usize> = Vec::with_capacity(content.len() + 1);
@@ -270,7 +286,7 @@ pub fn shown(content: &str, spans: &[Span]) -> (String, Vec<(Range<usize>, Synta
         at.extend(std::iter::repeat_n(text.len(), c.len_utf16()));
         match c {
             '\t' => {
-                let spaces = TAB - column % TAB;
+                let spaces = tab - column % tab;
                 text.extend(std::iter::repeat_n(' ', spaces));
                 column += spaces;
             }
@@ -623,6 +639,13 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn a_tab_is_as_wide_as_set() {
+        assert_eq!(shown_with("\tx", &[], 4).0, "    x");
+        assert_eq!(shown_with("ab\tx", &[], 4).0, "ab  x");
+        assert_eq!(shown_with("\tx", &[], 1).0, " x");
     }
 
     #[test]

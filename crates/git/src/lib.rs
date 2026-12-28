@@ -87,6 +87,10 @@ pub struct FileChange {
     /// Path after the change. `None` for deleted files.
     pub new_path: Option<PathBuf>,
     pub binary: bool,
+    /// Its lines changed, but only in their whitespace, and the diff was
+    /// asked to leave that out: it has no hunks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whitespace_only: bool,
     pub additions: usize,
     pub deletions: usize,
     pub hunks: Vec<Hunk>,
@@ -648,8 +652,20 @@ pub fn changes(repo: &Repository, range: &DiffRange) -> Result<ChangeSet> {
 
 /// Like [`changes`], for sides that were already resolved.
 pub fn changes_between(repo: &Repository, range: &DiffRange, sides: &Sides) -> Result<ChangeSet> {
+    changes_with(repo, range, sides, false)
+}
+
+/// Like [`changes_between`]. With `ignore_whitespace`, lines that differ
+/// only in whitespace count as the same, as with `git diff -w`. A file
+/// with no other change stays, marked `whitespace_only`.
+pub fn changes_with(
+    repo: &Repository,
+    range: &DiffRange,
+    sides: &Sides,
+    ignore_whitespace: bool,
+) -> Result<ChangeSet> {
     let mut opts = DiffOptions::new();
-    opts.context_lines(3);
+    opts.context_lines(3).ignore_whitespace(ignore_whitespace);
 
     let old_tree = sides.old.map(|id| repo.find_tree(id)).transpose()?;
     let mut diff = match sides.new {
@@ -671,7 +687,7 @@ pub fn changes_between(repo: &Repository, range: &DiffRange, sides: &Sides) -> R
 
     let root = repo_root(repo)?;
     Ok(ChangeSet {
-        files: file_changes(&diff, &root)?,
+        files: file_changes(&diff, &root, ignore_whitespace)?,
         repo_root: root,
         range: range.clone(),
     })
@@ -712,7 +728,7 @@ pub fn read_file(
     }
 }
 
-fn file_changes(diff: &Diff, root: &Path) -> Result<Vec<FileChange>> {
+fn file_changes(diff: &Diff, root: &Path, ignore_whitespace: bool) -> Result<Vec<FileChange>> {
     let mut files = Vec::new();
     for idx in 0..diff.deltas().len() {
         let delta = diff.get_delta(idx).expect("index is in range");
@@ -742,6 +758,7 @@ fn file_changes(diff: &Diff, root: &Path) -> Result<Vec<FileChange>> {
                 .then(|| delta.new_file().path().map(Path::to_path_buf))
                 .flatten(),
             binary: false,
+            whitespace_only: false,
             additions: 0,
             deletions: 0,
             hunks: Vec::new(),
@@ -783,6 +800,12 @@ fn file_changes(diff: &Diff, root: &Path) -> Result<Vec<FileChange>> {
                 });
             }
         }
+        // With the same mode on both sides, its lines are what changed.
+        change.whitespace_only = ignore_whitespace
+            && status == ChangeStatus::Modified
+            && !change.binary
+            && change.hunks.is_empty()
+            && delta.old_file().mode() == delta.new_file().mode();
         files.push(change);
     }
     Ok(files)

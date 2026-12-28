@@ -131,7 +131,7 @@ pub(super) fn form(
                         small_button(
                             "send-comment".into(),
                             "send-comment".into(),
-                            if sending { "Sending…" } else { label },
+                            crate::widgets::steady(if sending { "Sending…" } else { label }, &["Sending…"]),
                             look,
                             true,
                         )
@@ -154,11 +154,14 @@ pub(super) fn form(
                             small_button(
                                 "post-github".into(),
                                 "post-github".into(),
-                                if sending {
-                                    "Sending…".to_string()
-                                } else {
-                                    format!("Post on {}", host.name())
-                                },
+                                crate::widgets::steady(
+                                    if sending {
+                                        "Sending…".to_string()
+                                    } else {
+                                        format!("Post on {}", host.name())
+                                    },
+                                    &["Post on GitHub"],
+                                ),
                                 look,
                                 false,
                             )

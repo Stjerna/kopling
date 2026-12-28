@@ -85,7 +85,7 @@ pub struct FileFace {
     pub name: SharedString,
     /// Like `modified`: its color.
     pub status: String,
-    /// Like "Modified".
+    /// Like "Added". Empty for a file that only changed.
     pub status_label: SharedString,
     pub stats: Stats,
     /// The line under the name.
@@ -164,7 +164,8 @@ pub fn symbol_summary<S: AsRef<str>>(all: &[S]) -> String {
     }
 }
 
-/// A status in words, like "modified".
+/// A status in words, like "Added". Empty for a modified file: most
+/// are, so the word would say nothing.
 pub fn status_label(status: &str) -> &'static str {
     match status {
         "added" => "Added",
@@ -172,7 +173,7 @@ pub fn status_label(status: &str) -> &'static str {
         "renamed" => "Renamed",
         "copied" => "Copied",
         "type_changed" => "Type changed",
-        _ => "Modified",
+        _ => "",
     }
 }
 
@@ -435,7 +436,7 @@ mod tests {
     fn statuses_read_as_the_web_ui_says_them() {
         assert_eq!(status_label("added"), "Added");
         assert_eq!(status_label("type_changed"), "Type changed");
-        assert_eq!(status_label("modified"), "Modified");
+        assert_eq!(status_label("modified"), "");
     }
 
     #[test]
@@ -492,7 +493,9 @@ mod tests {
     fn a_file_card_says_its_name_and_status() {
         let face = file_face(&file("modified"), false);
         assert_eq!(face.name.as_ref(), "main.rs");
-        assert_eq!(face.status_label.as_ref(), "Modified");
+        assert_eq!(face.status_label.as_ref(), "");
+        let face = file_face(&file("added"), false);
+        assert_eq!(face.status_label.as_ref(), "Added");
     }
 
     #[test]

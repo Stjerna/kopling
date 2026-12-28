@@ -347,8 +347,8 @@ pub fn keys<E: InteractiveElement>(el: E, model: &Entity<Model>) -> E {
     }))
 }
 
-/// **History** in the top bar, with how many updates it has. It
-/// always shows, at 0 too, so the buttons next to it stay in place.
+/// **History** in the top bar, with how many updates it has. The
+/// count sits on its corner, so the buttons next to it stay in place.
 pub fn history_button(model: &Entity<Model>, pal: Palette, cx: &App) -> Option<AnyElement> {
     let live = &model.read(cx).live;
     let model = model.clone();

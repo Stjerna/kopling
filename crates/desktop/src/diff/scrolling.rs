@@ -17,7 +17,20 @@ pub(super) struct Flash {
 /// How far a page scrolls: the list's height, less two rows.
 pub(crate) fn page_of(scroll: &UniformListScrollHandle) -> f32 {
     let height = scroll.0.borrow().base_handle.bounds().size.height;
-    (height.as_f32() - ROW * 2.0).max(STEP)
+    (height.as_f32() - row_height() * 2.0).max(STEP)
+}
+
+/// Keeps the list on the same row when the rows' height changed from
+/// `was`, and notes the new one. Call it while drawing.
+pub(crate) fn keep_row(scroll: &UniformListScrollHandle, was: &mut f32) {
+    let now = row_height();
+    if *was == now {
+        return;
+    }
+    let handle = scroll.0.borrow().base_handle.clone();
+    let at = handle.offset();
+    handle.set_offset(point(at.x, at.y * (now / *was)));
+    *was = now;
 }
 
 /// A key's scroll of a list, on its way. Any other move of the list,
@@ -96,7 +109,9 @@ impl DiffPanel {
     pub(super) fn anchor(&self) -> Option<Anchor> {
         // An offset is zero at the top, and goes down from there.
         let scrolled = -self.scroll.0.borrow().base_handle.offset().y.as_f32();
-        let top = ((scrolled + ROW / 2.0) / ROW).floor().max(0.0) as usize;
+        let top = ((scrolled + row_height() / 2.0) / row_height())
+            .floor()
+            .max(0.0) as usize;
         let top = self.lines().row(top.checked_sub(self.above())?);
         self.body.rows.iter().skip(top).find_map(|row| match row {
             Row::Code(code) => Some(Anchor {

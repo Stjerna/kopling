@@ -580,7 +580,10 @@ impl Render for ThemePanel {
                     .child(
                         look::button(
                             "theme-save",
-                            if self.saving { "Saving…" } else { "Save" },
+                            crate::widgets::steady(
+                                if self.saving { "Saving…" } else { "Save" },
+                                &["Saving…", "Save"],
+                            ),
                             Look::Primary,
                             !self.saving,
                             pal,

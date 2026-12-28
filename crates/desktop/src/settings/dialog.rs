@@ -106,13 +106,13 @@ impl SettingsDialog {
     }
 
     /// The sections listed: filled by a package, and in this build.
-    fn listed(&self) -> Vec<(Section, &'static str, &'static str)> {
+    fn listed(&self) -> Vec<(Section, &'static str)> {
         SECTIONS
             .iter()
-            .filter(|(s, _, _, needs)| {
+            .filter(|(s, _, needs)| {
                 slot(*s).is_some() && (super::built_in(needs, &self.features) || *s == self.section)
             })
-            .map(|(s, name, hint, _)| (*s, *name, *hint))
+            .map(|(s, name, _)| (*s, *name))
             .collect()
     }
 }
@@ -123,7 +123,7 @@ impl Render for SettingsDialog {
         let screen = window.viewport_size();
         let width = WIDTH.min(screen.width.as_f32() - 32.0);
         let height = HEIGHT.min(screen.height.as_f32() - 48.0) - HEADER;
-        let nav = self.listed().into_iter().map(|(s, name, hint)| {
+        let nav = self.listed().into_iter().map(|(s, name)| {
             let on = s == self.section;
             spot(
                 div()
@@ -137,7 +137,6 @@ impl Render for SettingsDialog {
                     })
                     .cursor_pointer()
                     .hover(|el| el.bg(pal.surface_2).text_color(pal.text))
-                    .tooltip(super::look::tip(hint))
                     .child(name)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.pick(s, window, cx);

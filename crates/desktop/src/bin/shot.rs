@@ -565,9 +565,8 @@ impl Shot {
                 let notify = kopling_desktop::notifications::Notify {
                     title: title.into(),
                     body: body.into(),
-                    repo: None,
                     repos: vec![self.repo.clone()],
-                    pull: None,
+                    ..Default::default()
                 };
                 self.cx.update(|cx| {
                     let n = kopling_desktop::notifications::next();

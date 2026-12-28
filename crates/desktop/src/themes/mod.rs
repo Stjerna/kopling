@@ -87,7 +87,9 @@ pub fn sync_component(cx: &mut App) {
         ThemeMode::Light
     };
     Component::change(mode, None, cx);
+    let mono = crate::code::family(&Component::global(cx).mono_font_family.clone(), cx);
     Component::update(cx, |t| {
+        t.mono_font_family = mono;
         t.background = pal.bg;
         t.foreground = pal.text;
         t.border = pal.border;

@@ -131,6 +131,10 @@ pub struct FileNode {
     /// `None` for deleted files.
     pub new_path: Option<String>,
     pub binary: bool,
+    /// Only its whitespace changed, and **Ignore whitespace** leaves
+    /// that out: it has no hunks.
+    #[serde(default)]
+    pub whitespace_only: bool,
     pub additions: u32,
     pub deletions: u32,
     pub hunks: Vec<Hunk>,
@@ -223,6 +227,8 @@ impl FileNode {
             Some("Binary file. No text diff to show.")
         } else if self.generated {
             Some("Generated file, like a lock file. Its diff isn't shown.")
+        } else if self.whitespace_only {
+            Some("Only whitespace changed")
         } else if self.hunks.is_empty() {
             Some("No line changes")
         } else {

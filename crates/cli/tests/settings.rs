@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::Fixture;
+use common::{Fixture, encode};
 use serde_json::{Value, json};
 
 fn file(fixture: &Fixture) -> Value {
@@ -145,6 +145,7 @@ fn review_requests_are_on_by_default_and_checked_as_often_as_set() {
         setting(&status, "notifications.review_request")["default"],
         true
     );
+    assert_eq!(setting(&status, "notifications.reviewed")["default"], true);
     let minutes = "notifications.review_request_minutes";
     assert_eq!(setting(&status, minutes)["default"], 5);
     // `false` turns boxes off; it says nothing of the interval.
@@ -163,6 +164,47 @@ fn review_requests_are_on_by_default_and_checked_as_often_as_set() {
     assert_eq!(set.status, 200, "{}", set.body);
     assert_eq!(
         file(&fixture)["notifications"],
-        json!({"ready": false, "reply": false, "summary": false, "review_request": false, "review_request_minutes": 15})
+        json!({"ready": false, "reply": false, "summary": false, "review_request": false, "reviewed": false, "review_request_minutes": 15})
     );
+}
+
+#[test]
+fn how_code_shows_is_set_within_limits() {
+    let fixture = Fixture::with(&[("a.rs", "fn a() {}\n")]);
+    let server = fixture.serve(&[]);
+    let set = |body: &str| server.post("/api/settings", body).status;
+    assert_eq!(set(r#"{"key":"code_font","value":" Fira Code "}"#), 200);
+    assert_eq!(set(r#"{"key":"code_size","value":16}"#), 200);
+    assert_eq!(set(r#"{"key":"tab_width","value":4}"#), 200);
+    assert_eq!(set(r#"{"key":"fold_lines","value":0}"#), 200);
+    assert_ne!(set(r#"{"key":"code_font","value":" "}"#), 200);
+    assert_ne!(set(r#"{"key":"code_size","value":9}"#), 200);
+    assert_ne!(set(r#"{"key":"tab_width","value":0}"#), 200);
+    assert_eq!(
+        file(&fixture),
+        json!({"port": 0, "code_font": "Fira Code", "code_size": 16, "tab_width": 4, "fold_lines": 0})
+    );
+}
+
+#[test]
+fn the_canvas_leaves_out_whitespace_when_asked() {
+    let fixture = Fixture::with(&[("a.ts", "export const a = 1;\n")]);
+    fixture.write("a.ts", "  export const a = 1;\n");
+    let server = fixture.serve(&[]);
+    let graph = format!(
+        "/api/graph?repo={}&kind=uncommitted",
+        encode(&fixture.root().to_string_lossy())
+    );
+    let spaces = || {
+        let graph: Value = server.get(&graph).json();
+        assert_eq!(graph["files"].as_array().unwrap().len(), 1, "{graph}");
+        graph["files"][0].clone()
+    };
+    assert_eq!(spaces()["additions"], 1);
+    server.post(
+        "/api/settings",
+        r#"{"key":"ignore_whitespace","value":true}"#,
+    );
+    assert_eq!(spaces()["additions"], 0);
+    assert_eq!(spaces()["whitespace_only"], true);
 }

@@ -460,14 +460,10 @@ impl Drawer {
                 .cursor_pointer()
                 .when(lit || start, |el| {
                     el.bg(pal.accent.opacity(if start { 0.24 } else { 0.14 }))
-                        .border_l(px(3.0))
-                        .border_color(pal.accent)
-                        // The 3px edge takes from the padding.
-                        .pl(px(if look.flat { 13.0 } else { 5.0 }))
                 })
                 .when(!lit && !start, |el| el.hover(|el| el.bg(pal.surface_2)))
                 .when(blocked, |el| el.opacity(0.6).cursor_not_allowed())
-                .when(look.flat && !(lit || start), |el| el.pl_4())
+                .when(look.flat, |el| el.pl_4())
                 .when(keys, |el| el.border_1().border_color(pal.accent))
                 .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _, cx| {
                     this.set_hover(Some(Hover::Row(i)), cx)

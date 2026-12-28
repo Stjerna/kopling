@@ -101,13 +101,9 @@ impl Lists {
             } else {
                 CursorStyle::PointingHand
             })
-            .border_l_2()
-            .border_color(transparent_black())
             .when(lit, |el| el.bg(pal.surface_2))
             .hover(move |el| el.bg(pal.surface_2))
-            .when(picked_now, |el| {
-                el.bg(pal.accent.opacity(0.14)).border_color(pal.accent)
-            })
+            .when(picked_now, |el| el.bg(pal.accent.opacity(0.14)))
             .child(line)
             .child(
                 div()
@@ -150,11 +146,8 @@ impl Lists {
                     .child(div().mx_4().my(px(6.0)).child(look::error(e.clone(), pal)))
                     .into_any_element();
             }
-            Load::Loading => {
-                return body
-                    .child(note("Loading pull requests…", pal))
-                    .into_any_element();
-            }
+            // The page shows its skeleton till then.
+            Load::Loading => return body.into_any_element(),
             Load::Ready(data) => data,
         };
         let now = time::now();
@@ -255,21 +248,14 @@ impl Lists {
                             .truncate()
                             .child(repo.repo.clone()),
                     )
-                    .child(if repo.local.is_some() {
-                        div()
-                            .flex_none()
-                            .px(px(6.0))
-                            .rounded(px(4.0))
-                            .bg(pal.added_bg)
-                            .text_color(pal.added)
-                            .text_size(px(12.0))
-                            .child("on this computer")
-                    } else {
-                        div()
-                            .flex_none()
-                            .text_size(px(13.0))
-                            .text_color(pal.muted)
-                            .child("not cloned")
+                    .when(repo.local.is_none(), |el| {
+                        el.child(
+                            div()
+                                .flex_none()
+                                .text_size(px(13.0))
+                                .text_color(pal.muted)
+                                .child("not cloned"),
+                        )
                     })
                     .when(repo.private, |el| el.child(look::pill("Private", pal)))
                     .when(repo.fork, |el| el.child(look::pill("Fork", pal))),
@@ -295,7 +281,7 @@ impl Lists {
             Load::Failed(e) => {
                 return body.child(div().mx_4().my(px(6.0)).child(look::error(e.clone(), pal)));
             }
-            Load::Loading => return body.child(note("Loading repos…", pal)),
+            Load::Loading => return body,
             Load::Ready(all) => all,
         };
         if all.is_empty() {

@@ -18,6 +18,8 @@ pub mod panel;
 pub mod place;
 pub mod rows;
 pub mod sent;
+#[cfg(all(test, feature = "shot"))]
+mod tests;
 pub mod time;
 
 use std::collections::HashMap;
@@ -303,8 +305,8 @@ fn watch(server: Server, repo: String, cx: &mut Context<Model>) -> (Task<()>, Ha
     (task, HangUpOnDrop(hangup))
 }
 
-/// **Comments** in the top bar, with how many threads are open. It
-/// always shows, at 0 too, so the buttons next to it stay in place.
+/// **Comments** in the top bar, with how many threads are open. The
+/// count sits on its corner, so the buttons next to it stay in place.
 pub fn button(model: &Entity<Model>, pal: Palette, cx: &App) -> Option<AnyElement> {
     let m = model.read(cx);
     let threads = &m.comments.threads;
@@ -358,6 +360,7 @@ fn toggle_with(
     spot(
         div()
             .id(name)
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -376,14 +379,24 @@ fn toggle_with(
                 el.text_color(pal.muted).hover(|el| el.text_color(pal.text))
             })
             .child(label)
-            .children(count.map(|count| {
+            // On the corner, as on the bell: the button keeps its width,
+            // and none shows at 0.
+            .children(count.filter(|n| *n > 0).map(|count| {
                 div()
-                    .min_w(px(18.0))
-                    .px(px(5.0))
+                    .absolute()
+                    .top(px(-5.0))
+                    .right(px(-5.0))
+                    .min_w(px(16.0))
+                    .h(px(16.0))
+                    .px(px(4.0))
                     .rounded_full()
+                    .border_1()
+                    .border_color(pal.border)
                     .bg(pal.surface_2)
-                    .text_size(px(11.0))
+                    .text_size(px(10.0))
+                    .text_color(pal.text)
                     .flex()
+                    .items_center()
                     .justify_center()
                     .child(count.to_string())
             })),

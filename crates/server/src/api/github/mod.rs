@@ -11,7 +11,7 @@ use crate::state::AppState;
 mod home;
 mod login;
 
-pub(crate) use home::review_requested;
+pub(crate) use home::{authored, review_requested};
 
 pub(super) fn routes() -> Router<Arc<AppState>> {
     Router::new()
