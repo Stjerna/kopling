@@ -88,8 +88,9 @@ Two ways to look at a change. Switch in the top bar, or press V:
 
 In both:
 
-- Get a notification when a teammate asks for your review, or your
-  coding agent says its change is done.
+- Get a notification when a teammate asks for your review, when someone
+  approves your change or asks for changes, or when your coding agent
+  says its change is done.
 - A summary, written by your coding agent, says why the change was made.
   It can split the change into steps, each linked to its files.
 - Follow a name to where it is defined, and see who last changed a line.
