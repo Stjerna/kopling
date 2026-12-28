@@ -4,6 +4,13 @@ Each release lists what was added, changed or removed. The release
 script copies the section for the tag into the release notes, and
 stops if there is none.
 
+## v0.59.1
+
+### Fixed
+
+- Cards on the canvas have the same space on the left and right. Before,
+  most text and the change bar sat a bit too far to the right.
+
 ## v0.59.0
 
 ### Added

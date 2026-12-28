@@ -18,6 +18,9 @@ use crate::repo::model::Model;
 use crate::theme::Palette;
 use face::{BatchFace, Below, DirFace, DirKind, FileFace, OutsideFace, Stats, SymbolFace};
 
+/// The room on the left and right inside a card, in canvas pixels.
+const PAD: f32 = face::NAME_RIGHT;
+
 /// Where a node shows on screen, inside the canvas, and the zoom.
 #[derive(Clone, Copy, Debug)]
 pub struct Place {
@@ -182,13 +185,13 @@ fn change_bar(
     pal: &Palette,
 ) {
     let total = added + removed;
-    let width = p.w - 28.0 * p.z;
+    let width = p.w - 2.0 * PAD * p.z;
     if total == 0 || width < 2.0 {
         return;
     }
     let plus = width * added as f32 / total as f32;
     let h = (4.0 * p.z).max(1.5);
-    let (x, y) = (p.x + 16.0 * p.z, p.y + p.h - 8.0 * p.z - h);
+    let (x, y) = (p.x + PAD * p.z, p.y + p.h - 8.0 * p.z - h);
     let bar = |x: f32, w: f32| Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
     if added > 0 {
         out.push(fill(bar(x, plus), fade(pal.added, dim)));
@@ -214,9 +217,9 @@ pub(crate) fn pill(mark: &Mark, p: &Place) -> Div {
 fn line(p: &Place, top: f32, height: f32, size: f32) -> Div {
     div()
         .absolute()
-        .left(px(p.x + 16.0 * p.z))
+        .left(px(p.x + PAD * p.z))
         .top(px(p.y + top * p.z))
-        .w(px(p.w - 28.0 * p.z))
+        .w(px(p.w - 2.0 * PAD * p.z))
         .h(p.s(height))
         .text_size(p.s(size))
         .line_height(p.s(height))
@@ -368,7 +371,7 @@ fn file_top(f: &FileFace, p: &Place, marks: &Marks, fonts: &Fonts, pal: &Palette
 /// The name, leaving `room` canvas pixels on its right for a button.
 fn file_name(f: &FileFace, p: &Place, room: f32, color: Hsla) -> Div {
     line(p, face::NAME_TOP, face::NAME_HEIGHT, 15.0)
-        .w(px(p.w - (28.0 + room) * p.z))
+        .w(px(p.w - (2.0 * PAD + room) * p.z))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color)
         .when(f.deleted, |el| el.line_through())
@@ -465,14 +468,13 @@ pub fn batch_card(out: &mut Sink, b: &BatchFace, p: Place, look: Look, pal: &Pal
     let text: SharedString = format!("{} in {}", b.label, b.files).into();
     let faded = |el: Div| el.when(dim, |el| el.opacity(0.3));
     let label = line(&p, 8.0, 18.0, 12.0)
-        .left(px(p.x + 12.0 * p.z))
         .text_color(pal.muted)
         .child("Same edit");
     let text = div()
         .absolute()
-        .left(px(p.x + 12.0 * p.z))
+        .left(px(p.x + PAD * p.z))
         .top(px(p.y + 28.0 * p.z))
-        .w(px(p.w - 24.0 * p.z))
+        .w(px(p.w - 2.0 * PAD * p.z))
         .text_size(p.s(13.0))
         .line_height(p.s(18.0))
         .text_color(pal.text)
