@@ -141,4 +141,6 @@ To build the desktop app, see
 The libraries kopling is built with, and their licenses, are in
 [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
 
+Much of kopling's code is written with AI.
+
 Issues are welcome. Pull requests are not taken.
